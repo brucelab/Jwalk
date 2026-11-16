@@ -233,10 +233,10 @@ REMARK    MODEL GENERATE WITH TEMPY
             y_momentTotal += y*m
             z_momentTotal += z*m
             massTotal += m
-            x_CoM = x_momentTotal/massTotal
-            y_CoM = y_momentTotal/massTotal
-            z_CoM = z_momentTotal/massTotal
-        return Vector(x_CoM, y_CoM, z_CoM)
+        if massTotal == 0:
+            # no atoms (the caller reports this); return the origin rather than fail here
+            return Vector(0.0, 0.0, 0.0)
+        return Vector(x_momentTotal/massTotal, y_momentTotal/massTotal, z_momentTotal/massTotal)
 
     def get_extreme_values(self):
         """
@@ -608,6 +608,82 @@ def read_PDB_file(filename,hetatm=False,water=False):
             atomList = append(atomList, wateratomList)
 
         return BioPy_Structure(atomList, filename, header, footer)
+
+_LYS_SITE = re.compile(r"^([^:\s]*):(-?\d+)$")
+
+def parse_lys_sites(text):
+
+    """
+
+    Reads a list of chain:residue sites, e.g. "A:33,G:105,Si:49", separated by commas, white
+    space or new lines; anything after a # on a line is a comment. The chain is the author chain
+    as written (case matters); ":56" is residue 56 of a structure with no chain letters.
+
+    Returns a list of (res_no, chain) in the order given, without repeats. Raises ValueError
+    naming the entries that are not chain:residue.
+
+    Arguments:
+
+       *text*
+           the list, as given on the command line or read from a file
+
+    """
+
+    sites, bad = [], []
+    for line in text.splitlines():
+        for word in re.split(r"[,\s]+", line.split("#")[0]):
+            if not word:
+                continue
+            match = _LYS_SITE.match(word)
+            if not match:
+                bad.append(word)
+                continue
+            site = (int(match.group(2)), match.group(1) or " ")
+            if site not in sites:
+                sites.append(site)
+    if bad:
+        raise ValueError("not chain:residue (e.g. A:33): " + ", ".join(bad))
+    return sites
+
+def apply_lys_sites(structure, sites):
+
+    """
+
+    Renames every atom of each listed residue to LYS, so that Jwalk takes the site as a lysine
+    (for example a residue aligned to a crosslinked lysine of a homologous protein). The structure
+    is changed in memory only. All atoms of the residue keep their names and positions; Jwalk uses
+    the CA as the start point and clears the side chain from the grid as for any lysine.
+
+    Returns (renamed, missing, no_ca):
+       renamed  {(res_no, chain): original residue name} for every site found ("LYS" if it was one)
+       missing  sites not in the structure
+       no_ca    sites found but without a CA atom, which Jwalk needs as the start point
+
+    Arguments:
+
+       *structure*
+           BioPy_Structure from read_PDB_file
+       *sites*
+           list of (res_no, chain), as from parse_lys_sites
+
+    """
+
+    wanted = set(sites)
+    renamed, has_ca = {}, set()
+    for atom in structure.atomList:
+        key = (atom.res_no, atom.chain)
+        if key in wanted:
+            renamed.setdefault(key, atom.res)
+            if atom.atom_name == "CA":
+                has_ca.add(key)
+            atom.res = "LYS"
+    missing = [s for s in sites if s not in renamed]
+    no_ca = [s for s in sites if s in renamed and s not in has_ca]
+    return renamed, missing, no_ca
+
+def site_label(site):
+    """chain:residue for messages, e.g. A:33 (":56" for no chain)."""
+    return "%s:%d" % (site[1].strip(), site[0])
 
 # a value of an mmCIF row: a word, or text in single or double quotes, where a quote ends the text
 # only when white space follows it (O5' and "O5'" are both one value)

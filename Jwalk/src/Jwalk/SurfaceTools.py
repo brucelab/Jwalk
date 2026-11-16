@@ -331,7 +331,8 @@ def write_pdb_without_water(prot, filename):
                 continue
             outf.write(line)
 
-def check_solvent_accessibility_freesasa(prot,aa1_CA,freesasa_source = "freesasa", xl_list = False, hetatm = False):
+def check_solvent_accessibility_freesasa(prot,aa1_CA,freesasa_source = "freesasa", xl_list = False, hetatm = False,
+                                         renamed = None):
 
     """
 
@@ -351,8 +352,19 @@ def check_solvent_accessibility_freesasa(prot,aa1_CA,freesasa_source = "freesasa
        *hetatm*
            include hetero residues (ligands, ions) in the freesasa calculation, as -ligand does
            in the Jwalk grid. Water is left out either way.
+       *renamed*
+           {(res_no, chain): residue name in the file} for residues Jwalk renamed in memory
+           (-lys_sites). freesasa reads the file, so it reports these under their own name, and
+           they are looked up by that name.
 
     """
+
+    # freesasa names a residue as the file does; a residue renamed in memory is looked up under that
+    # name and reported under the name Jwalk uses
+    renamed = renamed or {}
+    as_in_file = {}
+    for key in aa1_CA:
+        as_in_file[(key[0], key[1], renamed.get((key[0], key[1]), key[2]))] = key
 
     # dictionary for text output
     string_dict = {"LYS":"lysines",
@@ -411,7 +423,7 @@ def check_solvent_accessibility_freesasa(prot,aa1_CA,freesasa_source = "freesasa
             # chains of the copy it reads have labels of one length, which keeps a word from naming
             # two residues. Checked before freesasa runs, so that nothing is left behind if it can't be.
             try:
-                words = rsa_words(aa1_CA, labels)
+                words = rsa_words(as_in_file, labels)
             except ValueError as error:
                 print("Cannot use -surface on %s: %s. Rename the chains of the file so that a chain "
                       "followed by a residue number cannot read as another chain with a different "
@@ -451,8 +463,8 @@ def check_solvent_accessibility_freesasa(prot,aa1_CA,freesasa_source = "freesasa
 
     SA_res_dict = {}
     
-    for s in aa1_CA:
-        if (s[0],s[1],s[2]) in SA_res:
+    for f, s in as_in_file.items():
+        if f in SA_res:
             SA_res_dict[(s[0],s[1],s[2])] = aa1_CA[(s[0],s[1],s[2])]
             sd_res = s[2]
         else:
