@@ -22,7 +22,7 @@
 #
 # ===============================================================================
 
-from Jwalk import PDBTools, GridTools, SurfaceTools, SASDTools
+from Jwalk import PDBTools, GridTools, SurfaceTools, SASDTools, PairTools
 import math
 import os
 import sys
@@ -90,23 +90,33 @@ parser.add_argument('-ncpus', nargs=1, type=int,
 parser.add_argument('-lys_sites', nargs=1, metavar='SITES',
 					help='treat these chain:residue sites as lysine, whatever residue they are in the file: '
 						 'a list such as A:33,G:105,Si:49 or a file of such sites (one per line or comma separated)')
+parser.add_argument('-pairs', nargs=1, metavar='PAIRS',
+					help='calculate only these residue pairs, each exactly as a lysine run with -lys_sites set to '
+						 'its non-lysine ends would: a list such as A:58-A:156,B:7-C:12 or a file of such pairs '
+						 '(one per line or comma separated)')
 
 args = parser.parse_args()
 
-lys_sites = []
-if args.lys_sites:
-	source = args.lys_sites[0]
+def read_list(option, source, parse):
 	try:
 		if os.path.isfile(source):
 			with open(source) as f:
-				lys_sites = PDBTools.parse_lys_sites(f.read())
+				items = parse(f.read())
 		else:
-			lys_sites = PDBTools.parse_lys_sites(source)
+			items = parse(source)
 	except ValueError as error:
-		parser.error('argument -lys_sites: %s%s' % (error, '' if os.path.isfile(source) or ':' in source
-		                                             else ' (and no file of that name exists)'))
-	if not lys_sites:
-		parser.error('argument -lys_sites: no sites given')
+		parser.error('argument %s: %s%s' % (option, error, '' if os.path.isfile(source) or ':' in source
+		                                    else ' (and no file of that name exists)'))
+	if not items:
+		parser.error('argument %s: none given' % option)
+	return items
+
+lys_sites = read_list('-lys_sites', args.lys_sites[0], PDBTools.parse_lys_sites) if args.lys_sites else []
+pairs = read_list('-pairs', args.pairs[0], PairTools.parse_pairs) if args.pairs else []
+if pairs:
+	for flag in ('xl_list', 'aa1', 'aa2', 'surface', 'includebugs'):
+		if getattr(args, flag):
+			parser.error('argument -pairs: not allowed with -%s' % flag)
 
 if args.vox and args.vox[0] < 1:
 	parser.error('argument -vox: voxel size must be a whole number of at least 1')
@@ -165,7 +175,7 @@ if args.ncpus:
 #######################################
 
 def runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand=False, includebugs=False,
-             lys_sites=None):
+             lys_sites=None, pairs=None):
     """
         Execute Jwalk with processed command line options
 			
@@ -180,7 +190,8 @@ def runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand=
 			ligand: if True include non-water HETATM records when building the surface
 			includebugs: if True reproduce the original Jwalk's path extraction and surface spheres
 			lys_sites: list of (res_no, chain) to treat as LYS (PDBTools.parse_lys_sites)
-                
+			pairs: list of residue pairs to calculate, alone (PairTools.parse_pairs)
+
     """
     failed = []
     for pdb in pdb_list:
@@ -211,6 +222,17 @@ def runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand=
                 if sites:
                     print("jwalk: warning: -lys_sites %s %s, skipped" % (
                         ", ".join(PDBTools.site_label(s) for s in sites), label + " " + pdb), file=sys.stderr)
+        if pairs:
+            # each pair as a lysine run with -lys_sites set to its non-lysine ends would give it
+            sasds, grid, skipped = PairTools.calculate_pairs(structure_instance, pairs, vox, max_dist, ncpus)
+            for (a, b), reason in skipped:
+                print("jwalk: no SASD for %s-%s: %s" % (PDBTools.site_label(a), PDBTools.site_label(b), reason),
+                      file=sys.stderr)
+            sasds = PairTools.get_euclidean_distances(sasds, pdb, structure_instance)
+            PDBTools.write_sasd_to_txt(sasds, pdb)
+            PDBTools.write_sasd_to_pdb(grid, sasds, pdb)
+            print(len(sasds), "SASDs calculated")
+            continue
         # generate grid of voxel size (vox) that encapsulates pdb
         grid = GridTools.makeGrid(structure_instance, vox)
     
@@ -259,4 +281,4 @@ def runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand=
         sys.exit(1)
 
 if __name__ == "__main__":
-    runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand, includebugs, lys_sites)
+    runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand, includebugs, lys_sites, pairs)
