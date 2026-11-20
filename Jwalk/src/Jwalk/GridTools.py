@@ -348,66 +348,69 @@ def generate_solvent_accessible_surface(densMap,prot,aa1_CA, aa2_CA, legacy_sphe
            metals, ...). For protein atoms this is the same as the element rule.
            
     """
-    # radius of each element. C, N, O and S are the values Jwalk has always used; the others
-    # (ligand and ion elements) are Bondi van der Waals radii. Any element not listed, such as a
-    # metal, gets the carbon radius, the largest of the protein atoms, so that an unknown atom is
-    # never left out of the surface.
-    C = 0.8
+    # don't place side chain atoms of residues of interest in the surface
+    atoms = [atom for atom in prot.atomList
+             if not (atom.atom_name not in BACKBONE and ((atom.res_no,atom.chain,atom.res) in aa1_CA or
+                                                        (atom.res_no,atom.chain,atom.res) in aa2_CA))]
+    add_spheres(densMap, sphere_centres(densMap, atoms, legacy_spheres))
+    return densMap
 
-    radius = {'C': 1.73, 'N': 1.43, 'O': 1.30, 'S': 1.67,
-              'P': 1.80, 'SE': 1.90, 'F': 1.47, 'CL': 1.75, 'BR': 1.85, 'I': 1.98}
-    default_radius = radius['C']
+# atoms of a residue of interest that stay in the surface
+BACKBONE = ['N','CA','C','O']
 
-    # hydrogens are not part of the surface (read_PDB_file already drops the protein ones)
-    hydrogens = {'H', 'D'}
+# radius of each element. C, N, O and S are the values Jwalk has always used; the others (ligand
+# and ion elements) are Bondi van der Waals radii. Any element not listed, such as a metal, gets
+# the carbon radius, the largest of the protein atoms, so that an unknown atom is never left out
+# of the surface.
+SPHERE_C = 0.8
+SPHERE_RADIUS = {'C': 1.73, 'N': 1.43, 'O': 1.30, 'S': 1.67,
+                 'P': 1.80, 'SE': 1.90, 'F': 1.47, 'CL': 1.75, 'BR': 1.85, 'I': 1.98}
 
+# hydrogens are not part of the surface (read_PDB_file already drops the protein ones)
+HYDROGENS = {'H', 'D'}
+
+def sphere_centres(densMap, atoms, legacy_spheres=False):
+
+    """
+
+    Returns {sphere radius in voxels: [grid voxel of each atom with that radius]} for the atoms
+    that get a sphere in the solvent accessible surface (see generate_solvent_accessible_surface).
+
+    """
     def voxel_radius(elem):
-        return int(round((radius.get(elem, default_radius) + C)/densMap.apix))
+        return int(round((SPHERE_RADIUS.get(elem, SPHERE_RADIUS['C']) + SPHERE_C)/densMap.apix))
 
-    # voxel sphere for each radius in voxels, built when first needed
-    sphere = {}
-
-    def voxel_sphere(rad):
-        if rad not in sphere:
-            sphere[rad] = []
-            for x in range(-rad,rad+1):
-                for y in range(-rad,rad+1):
-                    for z in range(-rad,rad+1):
-                        if (x**2 + y**2 + z**2) <= (rad**2):
-                            sphere[rad].append([x,y,z])
-        return sphere[rad]
-
-    backbone = ['N','CA','C','O']
-
-    # grid voxel of each atom that has a sphere placed around it, by radius in voxels
     centres = {}
-
-    for atom in prot.atomList:
-
+    for atom in atoms:
         pos = mapGridPosition(densMap, atom)
-
         if pos:
-            # don't place side chain atoms of residues of interest in the surface
-            if ((atom.res_no,atom.chain,atom.res) in aa1_CA and atom.atom_name not in backbone) or (
-            (atom.res_no,atom.chain,atom.res) in aa2_CA and atom.atom_name not in backbone):
-                pass
+            if legacy_spheres:
+                elem = atom.atom_name[:1].upper()
+                if elem in ('C', 'N', 'O', 'S'):
+                    centres.setdefault(voxel_radius(elem), []).append(pos[:3])
             else:
-                if legacy_spheres:
-                    elem = atom.atom_name[:1].upper()
-                    if elem in ('C', 'N', 'O', 'S'):
-                        centres.setdefault(voxel_radius(elem), []).append(pos[:3])
-                else:
-                    elem = atom_element(atom)
-                    if elem not in hydrogens:
-                        centres.setdefault(voxel_radius(elem), []).append(pos[:3])
+                elem = atom_element(atom)
+                if elem not in HYDROGENS:
+                    centres.setdefault(voxel_radius(elem), []).append(pos[:3])
+    return centres
 
-    # for each atom, expand the corresponding voxel sphere around it to create solvent accessible surface
+def add_spheres(densMap, centres, sign=1):
+
+    """
+
+    Adds (sign 1) or removes (sign -1) the voxel sphere around each centre of sphere_centres to
+    the count of spheres in each voxel of densMap. A voxel is inside the surface while its count
+    is above 0, so removing the spheres of some atoms gives exactly the surface built without
+    them.
+
+    """
     z_size, y_size, x_size = densMap.fullMap.shape
     limit = array([x_size, y_size, z_size])
 
     for r in sorted(centres):
 
-        offsets = array(voxel_sphere(r))
+        offsets = array([[x,y,z] for x in range(-r,r+1) for y in range(-r,r+1) for z in range(-r,r+1)
+                         if (x**2 + y**2 + z**2) <= (r**2)])
         counts = zeros(densMap.fullMap.size, dtype=int)
 
         # in blocks of atoms to limit the memory used
@@ -416,10 +419,8 @@ def generate_solvent_accessible_surface(densMap,prot,aa1_CA, aa2_CA, legacy_sphe
             voxels = voxels[((voxels >= 0) & (voxels < limit)).all(axis=1)]
             counts += bincount((voxels[:,2]*y_size + voxels[:,1])*x_size + voxels[:,0],
                                minlength=counts.size)
-        
-        densMap.fullMap += counts.reshape(densMap.fullMap.shape)
-                            
-    return densMap
+
+        densMap.fullMap += sign * counts.reshape(densMap.fullMap.shape)
         
 def find_empty_space(res,sphere,densMap,CA):
     

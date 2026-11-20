@@ -136,6 +136,52 @@ class SameAsFullRuns(unittest.TestCase):
         self.assertEqual(one, four)
 
 
+class SharedSurface(unittest.TestCase):
+    """A group's surface made from the shared lysine surface equals the one rebuilt from all atoms."""
+
+    def rebuilt(self, structure, grid, subs, legacy):
+        """what a full run with -lys_sites subs builds: rename, mark C-alphas, build the surface"""
+        from Jwalk import GridTools
+        original = [(a, a.res) for a in structure.atomList if (a.res_no, a.chain) in subs]
+        for a, _ in original:
+            a.res = "LYS"
+        try:
+            surface = grid.copy()
+            aa_CA, _ = GridTools.markCAlphas(surface, structure, "LYS", "LYS")
+            GridTools.generate_solvent_accessible_surface(surface, structure, aa_CA, aa_CA,
+                                                          legacy_spheres=legacy)
+        finally:
+            for a, res in original:
+                a.res = res
+        return surface, aa_CA
+
+    def check(self, path, ligand):
+        from Jwalk import GridTools, PDBTools
+        import numpy
+        structure = PDBTools.read_PDB_file(path, hetatm=ligand)
+        grid = GridTools.makeGrid(structure, 1)
+        cas = [(a.res_no, a.chain) for a in structure.atomList if a.atom_name == "CA" and a.res != "LYS"]
+        sets = [frozenset([s]) for s in cas] + [frozenset(cas[i:i + 2]) for i in range(0, len(cas) - 1, 7)]
+        sets.append(frozenset())
+        for legacy in (False, True):
+            PairTools.init_worker(*PairTools.shared_data(structure, grid, set(cas), "LYS", 60, 1, legacy))
+            for subs in sets:
+                got, got_CA = PairTools.group_surface(subs)
+                want, want_CA = self.rebuilt(structure, grid, subs, legacy)
+                self.assertTrue(numpy.array_equal(got.fullMap, want.fullMap), (path, sorted(subs), legacy))
+                self.assertEqual(list(got_CA.items()), list(want_CA.items()), (path, sorted(subs)))
+        self.assertGreater(len(sets), 50)
+
+    def test_pdb(self):
+        self.check(TEST_PDB, False)
+
+    def test_pdb_ligand(self):
+        self.check(TEST_PDB, True)
+
+    def test_cif(self):
+        self.check(TEST_CIF, False)
+
+
 class Messages(unittest.TestCase):
 
     def setUp(self):

@@ -10,6 +10,10 @@
 #     the set of their ends that are not lysines; each group gets one solvent accessible surface,
 #     with the side chains of every lysine and of those ends left out, as a full run would make
 #     it. Each pair then needs only the searches from its two ends.
+#
+#     The surface counts, for each voxel, the atom spheres covering it. The lysine surface is
+#     built once; a group's surface is a copy of it with the spheres of its own sites' side
+#     chains taken away, which is the same array the full run builds from all its atoms.
 #===============================================================================
 
 import re
@@ -77,30 +81,69 @@ def ordered(start, end):
 shared = {}
 
 
-def init_worker(structure, grid, aa, max_dist, vox, legacy_spheres):
-    shared.update(structure=structure, grid=grid, aa=aa, max_dist=max_dist, vox=vox,
-                  legacy_spheres=legacy_spheres)
+def init_worker(base, base_CA, ca_atoms, site_atoms, aa, max_dist, vox, legacy_spheres):
+    shared.update(base=base, base_CA=base_CA, ca_atoms=ca_atoms, site_atoms=site_atoms, aa=aa,
+                  max_dist=max_dist, vox=vox, legacy_spheres=legacy_spheres)
+
+
+def shared_data(structure, grid, sites, aa, max_dist, vox, legacy_spheres):
+
+    """
+
+    Returns the arguments of init_worker: the lysine surface on a copy of grid, as a full run
+    without substitutions builds it, its C-alphas, every CA atom in file order, and the atoms of
+    each site in sites (the (res_no, chain) of every end that is substituted in some group).
+
+    """
+    base = grid.copy()
+    base_CA, _ = GridTools.markCAlphas(base, structure, aa, aa)
+    base = GridTools.generate_solvent_accessible_surface(base, structure, base_CA, base_CA,
+                                                         legacy_spheres=legacy_spheres)
+    ca_atoms = [atom for atom in structure.atomList if atom.atom_name == "CA"]
+    site_atoms = {}
+    for atom in structure.atomList:
+        if (atom.res_no, atom.chain) in sites:
+            site_atoms.setdefault((atom.res_no, atom.chain), []).append(atom)
+    return base, base_CA, ca_atoms, site_atoms, aa, max_dist, vox, legacy_spheres
+
+
+def group_surface(subs):
+
+    """
+
+    Returns (surface, aa_CA) for a group whose sites subs are treated as the crosslinked type:
+    what GridTools.markCAlphas and generate_solvent_accessible_surface give in a full run with
+    those sites renamed, made from the shared lysine surface (shared['base']) by removing the
+    spheres of the side chain atoms that the renaming leaves out.
+
+    """
+    aa, base_CA = shared['aa'], shared['base_CA']
+    if not subs:
+        return shared['base'], base_CA
+
+    # markCAlphas with the sites renamed: every CA of the crosslinked type, in file order; a key
+    # keeps the place of its first CA and the position of its last, as an OrderedDict does
+    aa_CA = OrderedDict()
+    for atom in shared['ca_atoms']:
+        site = (atom.res_no, atom.chain)
+        if site in subs or atom.res == aa:
+            pos = GridTools.mapGridPosition(shared['base'], atom)
+            aa_CA[atom.res_no, atom.chain, aa] = [pos[0], pos[1], pos[2]]
+
+    # side chain atoms the renaming leaves out of the surface that the lysine surface has
+    removed = [atom for site in subs for atom in shared['site_atoms'].get(site, ())
+               if atom.atom_name not in GridTools.BACKBONE and (site[0], site[1], aa) in aa_CA
+               and not (atom.res == aa and (site[0], site[1], aa) in base_CA)]
+    surface = shared['base'].copy()
+    GridTools.add_spheres(surface, GridTools.sphere_centres(surface, removed, shared['legacy_spheres']),
+                          -1)
+    return surface, aa_CA
 
 
 def group_task(task):
     """Surface and searches for one group: task is (substituted sites, pairs of the group)."""
     subs, pairs = task
-    structure, aa = shared['structure'], shared['aa']
-
-    # treat the group's sites as the crosslinked residue type for this group only
-    original = []
-    for atom in structure.atomList:
-        if (atom.res_no, atom.chain) in subs:
-            original.append((atom, atom.res))
-            atom.res = aa
-    try:
-        dens_map = shared['grid'].copy()
-        aa_CA, _ = GridTools.markCAlphas(dens_map, structure, aa, aa)
-        dens_map = GridTools.generate_solvent_accessible_surface(dens_map, structure, aa_CA, aa_CA,
-                                                                 legacy_spheres=shared['legacy_spheres'])
-    finally:
-        for atom, res in original:
-            atom.res = res
+    dens_map, aa_CA = group_surface(subs)
 
     # residues of a group are looked up by (res_no, chain); keys of aa_CA also carry the name
     key = OrderedDict(((k[0], k[1]), k) for k in aa_CA)
@@ -182,7 +225,7 @@ def calculate_pairs(structure, pairs, vox, max_dist, ncpus, aa="LYS", legacy_sph
         groups.setdefault(subs, []).append(pair)
 
     grid = GridTools.makeGrid(structure, vox)
-    initargs = (structure, grid, aa, max_dist, vox, legacy_spheres)
+    initargs = shared_data(structure, grid, set().union(*groups), aa, max_dist, vox, legacy_spheres)
     tasks = list(groups.items())
     if ncpus > 1 and len(tasks) > 1:
         with Pool(min(ncpus, len(tasks)), init_worker, initargs) as pool:
