@@ -198,7 +198,9 @@ def runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand=
 
         print("calculating crosslinks on", pdb)
         # load pdb into Jwalk
-        structure_instance = PDBTools.read_PDB_file(pdb, hetatm=ligand)
+        # -includebugs keeps Biopython's choice of alternate conformation (highest occupancy), as the
+        # original Jwalk did; otherwise the first conformation, as XLinkDB measures distances
+        structure_instance = PDBTools.read_PDB_file(pdb, hetatm=ligand, first_conformation=not includebugs)
         if len(structure_instance) == 0:
             # e.g. a peptide of D-amino acids, which a PDB file writes entirely as HETATM and which
             # is then read as ligand; the mmCIF file of the entry says these residues are polymer

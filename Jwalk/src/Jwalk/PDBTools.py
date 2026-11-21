@@ -542,7 +542,33 @@ def is_hydrogen(atom, by_element):
             return element in ("H", "D")
     return atom.get_id()[0] == "H"
 
-def read_PDB_file(filename,hetatm=False,water=False):
+def select_first_conformation(model):
+
+        """
+
+        Makes the first alternate conformation in the file the one used, for every atom that has
+        several (instead of Biopython's choice, the highest occupancy), and the first residue
+        name for a residue modelled as two residue types (instead of the last). This is the
+        conformation XLinkDB measures its Euclidean distances on: the first line of a residue.
+
+        Arguments:
+
+           *model*
+               Biopython model (structure[0])
+
+        """
+        for chain in model:
+            for res in chain.child_list:
+                residues = [res]
+                if res.is_disordered() == 2:  # one residue number, several residue types
+                    res.disordered_select(next(iter(res.child_dict)))
+                    residues = list(res.child_dict.values())
+                for r in residues:
+                    for atom in r.child_list:
+                        if atom.is_disordered():
+                            atom.disordered_select(next(iter(atom.child_dict)))
+
+def read_PDB_file(filename,hetatm=False,water=False,first_conformation=True):
 
         """
 
@@ -553,6 +579,9 @@ def read_PDB_file(filename,hetatm=False,water=False):
         (ligands, ions) are read only with hetatm=True and water only with water=True. A PDB file
         has no record of which HETATM residues belong to a chain, so there they count as ligands.
 
+        Of alternate conformations, the first in the file is used (select_first_conformation);
+        with first_conformation=False, Biopython's choice is kept, as the original Jwalk did.
+
         Arguments:
 
            *filename*
@@ -561,6 +590,8 @@ def read_PDB_file(filename,hetatm=False,water=False):
                include ligands and ions
            *water*
                include water
+           *first_conformation*
+               use the first alternate conformation (False: the highest occupancy)
 
         """
 
@@ -583,6 +614,9 @@ def read_PDB_file(filename,hetatm=False,water=False):
         wateratomList=[]
         footer = ''
         header = ''
+
+        if first_conformation:
+            select_first_conformation(structure[0])
 
         residues = structure[0].get_residues()
         for res in residues:
