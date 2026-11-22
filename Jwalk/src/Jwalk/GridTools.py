@@ -20,7 +20,7 @@
 #
 #===============================================================================
 
-from numpy import array,  zeros, real,sqrt,exp, bincount
+from numpy import array,  zeros, real,sqrt,exp, unique, int16, iinfo
 from collections import OrderedDict
 import sys
 
@@ -124,7 +124,9 @@ def makeGrid(struct, apix, resolution = 3, filename = "None"):
     y_origin = (extr[3]+extr[2])/2-(apix*y_size/2.0)
     z_origin = (extr[5]+extr[4])/2-(apix*z_size/2.0)
     
-    newMap = zeros((z_size, y_size, x_size))
+    # each voxel holds the number of atom spheres covering it (see add_spheres); two bytes are
+    # far more than any count needs and keep the grid of a very large structure small
+    newMap = zeros((z_size, y_size, x_size), dtype=GRID_TYPE)
     fullMap = Map(newMap, [x_origin, y_origin, z_origin], apix, filename)
     return fullMap
 
@@ -355,6 +357,9 @@ def generate_solvent_accessible_surface(densMap,prot,aa1_CA, aa2_CA, legacy_sphe
     add_spheres(densMap, sphere_centres(densMap, atoms, legacy_spheres))
     return densMap
 
+# type of the grid's sphere counts
+GRID_TYPE = int16
+
 # atoms of a residue of interest that stay in the surface
 BACKBONE = ['N','CA','C','O']
 
@@ -403,25 +408,29 @@ def add_spheres(densMap, centres, sign=1):
     is above 0, so removing the spheres of some atoms gives exactly the surface built without
     them.
 
+    The counts are added a block of atoms at a time, to the voxels those atoms cover only, so
+    no other array the size of the grid is needed.
+
     """
     z_size, y_size, x_size = densMap.fullMap.shape
     limit = array([x_size, y_size, z_size])
+    flat = densMap.fullMap.reshape(-1) # a view: adding to it adds to the grid
+    top = iinfo(densMap.fullMap.dtype).max
 
     for r in sorted(centres):
 
         offsets = array([[x,y,z] for x in range(-r,r+1) for y in range(-r,r+1) for z in range(-r,r+1)
                          if (x**2 + y**2 + z**2) <= (r**2)])
-        counts = zeros(densMap.fullMap.size, dtype=int)
 
-        # in blocks of atoms to limit the memory used
         for i in range(0, len(centres[r]), 2000):
             voxels = (array(centres[r][i:i+2000])[:,None,:] + offsets[None,:,:]).reshape(-1,3)
             voxels = voxels[((voxels >= 0) & (voxels < limit)).all(axis=1)]
-            counts += bincount((voxels[:,2]*y_size + voxels[:,1])*x_size + voxels[:,0],
-                               minlength=counts.size)
+            index, counts = unique((voxels[:,2]*y_size + voxels[:,1])*x_size + voxels[:,0],
+                                   return_counts=True)
+            if sign > 0 and len(index) and int(flat[index].max()) + int(counts.max()) > top:
+                raise OverflowError("more than %d atom spheres cover one voxel" % top)
+            flat[index] += (sign * counts).astype(flat.dtype)
 
-        densMap.fullMap += sign * counts.reshape(densMap.fullMap.shape)
-        
 def find_empty_space(res,sphere,densMap,CA):
     
     """

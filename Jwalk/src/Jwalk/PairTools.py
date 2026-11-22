@@ -16,6 +16,7 @@
 #     chains taken away, which is the same array the full run builds from all its atoms.
 #===============================================================================
 
+import gc
 import re
 from collections import OrderedDict
 from multiprocessing import Pool
@@ -75,6 +76,42 @@ def ordered(start, end):
     if end[1] < start[1]:
         return end, start
     return (start, end) if start[0] < end[0] else (end, start)
+
+
+def available_memory():
+    """Bytes of memory available to new processes (MemAvailable of /proc/meminfo), or None."""
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+# memory a worker needs beyond the shared data: its group's surface (the grid's type), the
+# occupied grid of the search (one byte a voxel), and a fixed allowance for the searches
+WORKER_BYTES_PER_VOXEL = GridTools.GRID_TYPE(0).itemsize + 1
+WORKER_BYTES_FIXED = 512 * 2 ** 20
+
+
+def worker_count(ncpus, tasks, voxels, available=None, share=0.5):
+
+    """
+
+    Returns the number of worker processes: at most ncpus and tasks, and no more than fit in
+    share of the available memory (always at least 1), so that a very large structure runs
+    with fewer workers instead of running the machine out of memory.
+
+    """
+    n = max(1, min(ncpus, tasks))
+    if available is None:
+        available = available_memory()
+    if available is not None:
+        per_worker = WORKER_BYTES_PER_VOXEL * voxels + WORKER_BYTES_FIXED
+        n = max(1, min(n, int(share * available // per_worker)))
+    return n
 
 
 # data shared by every group, set once per worker process
@@ -227,9 +264,18 @@ def calculate_pairs(structure, pairs, vox, max_dist, ncpus, aa="LYS", legacy_sph
     grid = GridTools.makeGrid(structure, vox)
     initargs = shared_data(structure, grid, set().union(*groups), aa, max_dist, vox, legacy_spheres)
     tasks = list(groups.items())
-    if ncpus > 1 and len(tasks) > 1:
-        with Pool(min(ncpus, len(tasks)), init_worker, initargs) as pool:
-            results = list(pool.imap(group_task, tasks, chunksize=1))
+    workers = worker_count(ncpus, len(tasks), grid.fullMap.size)
+    if workers > 1:
+        # the workers share the parent's memory until they write to it; the garbage collector
+        # would write to every object of the structure (millions for a large one) in each
+        # worker, so the objects made so far are kept out of its reach while the workers run
+        gc.collect()
+        gc.freeze()
+        try:
+            with Pool(workers, init_worker, initargs) as pool:
+                results = list(pool.imap(group_task, tasks, chunksize=1))
+        finally:
+            gc.unfreeze()
     else:
         init_worker(*initargs)
         results = [group_task(t) for t in tasks]

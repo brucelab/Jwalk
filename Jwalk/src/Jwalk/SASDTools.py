@@ -82,7 +82,8 @@ def prepare_grid(dens_map, vox):
 
     costs = [cost[(dx != 0) + (dy != 0) + (dz != 0)] for (dx, dy, dz) in COMB]
 
-    return (dens_map.fullMap > 0).astype(np.uint8), np.array(costs, dtype=np.float64), vox
+    # a bool array viewed as uint8 (0 or 1), so the grid is not copied a second time
+    return (dens_map.fullMap > 0).view(np.uint8), np.array(costs, dtype=np.float64), vox
 
 def prepare_targets(voxel_lists):
 
