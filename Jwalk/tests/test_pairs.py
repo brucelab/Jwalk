@@ -67,15 +67,15 @@ class ParsePairs(unittest.TestCase):
 
     def test_list(self):
         self.assertEqual(PairTools.parse_pairs("A:58-A:156,B:7-Si:-3"),
-                         [((58, "A"), (156, "A")), ((7, "B"), (-3, "Si"))])
+                         [(("58", "A"), ("156", "A")), (("7", "B"), ("-3", "Si"))])
 
     def test_file_with_comments_repeats_and_reverse(self):
         text = "A:1-A:2  # first\nA:2-A:1\n\nB:3-B:4, A:1-A:2\n"
-        self.assertEqual(PairTools.parse_pairs(text), [((1, "A"), (2, "A")), ((3, "B"), (4, "B"))])
+        self.assertEqual(PairTools.parse_pairs(text), [(("1", "A"), ("2", "A")), (("3", "B"), ("4", "B"))])
 
     def test_no_chain_and_negative_numbers(self):
         self.assertEqual(PairTools.parse_pairs(":5-:-7,A:-1-A:-2"),
-                         [((5, " "), (-7, " ")), ((-1, "A"), (-2, "A"))])
+                         [(("5", " "), ("-7", " ")), (("-1", "A"), ("-2", "A"))])
 
     def test_bad_entries_are_named(self):
         with self.assertRaises(ValueError) as cm:

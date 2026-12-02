@@ -93,7 +93,7 @@ class ReadMMCIF(unittest.TestCase):
         plain = PDBTools.read_PDB_file(TEST_PDB)
         modres = PDBTools.read_PDB_file(MODRES_CIF)
         self.assertEqual(len(modres.atomList), len(plain.atomList))
-        mse = [a for a in modres.atomList if a.res_no == 142]
+        mse = [a for a in modres.atomList if a.res_no == "142"]
         self.assertEqual(len(mse), 8)
         self.assertTrue(all(a.res == "MSE" and a.record_name == "HETATM" for a in mse))
         self.assertEqual([a.elem for a in mse if a.atom_name == "SE"], ["SE"])
@@ -123,7 +123,7 @@ class ReadMMCIF(unittest.TestCase):
         text = text.replace("ATOM   1 ", extra + "ATOM   1 ", 1)
         with open(path, "w") as f:
             f.write(text)
-        names = [a.atom_name for a in PDBTools.read_PDB_file(path).atomList if a.res_no == 21]
+        names = [a.atom_name for a in PDBTools.read_PDB_file(path).atomList if a.res_no == "21"]
         self.assertIn("CX", names)
         self.assertNotIn("1HB", names)
 
@@ -164,7 +164,7 @@ class Euclidean(unittest.TestCase):
 
     def test_structure_matches_file(self):
         structure = PDBTools.read_PDB_file(TEST_PDB)
-        sasds = {((21, "A", "LYS"), (26, "A", "LYS"), 10.0): [], ((26, "A", "LYS"), (125, "A", "LYS"), 24.0): []}
+        sasds = {(("21", "A", "LYS"), ("26", "A", "LYS"), 10.0): [], (("26", "A", "LYS"), ("125", "A", "LYS"), 24.0): []}
         from_file = SASDTools.get_euclidean_distances(sasds, TEST_PDB, "LYS", "LYS")
         from_structure = SASDTools.get_euclidean_distances(sasds, TEST_PDB, "LYS", "LYS", structure)
         self.assertEqual(from_file, from_structure)
@@ -179,7 +179,7 @@ class Euclidean(unittest.TestCase):
 
     def test_modified_residue_is_a_site(self):
         structure = PDBTools.read_PDB_file(MODRES_CIF)
-        sasds = {((142, "A", "MSE"), (46, "A", "LYS"), 10.0): []}
+        sasds = {(("142", "A", "MSE"), ("46", "A", "LYS"), 10.0): []}
         result = SASDTools.get_euclidean_distances(sasds, MODRES_CIF, "MSE", "LYS", structure)
         self.assertEqual(len(result), 1)
 
@@ -289,22 +289,22 @@ class LongChainIds(unittest.TestCase):
             self.assertTrue(f.readline().startswith("MODEL 1 LYS27A0-LYS36Az"))
 
     def test_rsa_words(self):
-        residues = {(22, "A0", "GLU"): None, (148, "Az", "LYS"): None, (217, "B", "ALA"): None}
+        residues = {("22", "A0", "GLU"): None, ("148", "Az", "LYS"): None, ("217", "B", "ALA"): None}
         words = SurfaceTools.rsa_words(residues)
-        self.assertEqual(words[("GLU", "A022")], (22, "A0", "GLU"))
+        self.assertEqual(words[("GLU", "A022")], ("22", "A0", "GLU"))
         self.assertEqual(SurfaceTools.parse_rsa_line("RES GLU  A022    111.28  64.7  45.52  34.9  65.75 157.6  60.15 100.3  51.13  45.6", words),
-                         (22, "A0", "GLU", 64.7))
+                         ("22", "A0", "GLU", 64.7))
         self.assertEqual(SurfaceTools.parse_rsa_line("RES LYS  Az148   241.12 120.4 169.60 107.0  71.52 161.4 169.60 110.2  71.52 155.2", words),
-                         (148, "Az", "LYS", 120.4))
+                         ("148", "Az", "LYS", 120.4))
         # insertion code on the residue number
         self.assertEqual(SurfaceTools.parse_rsa_line("RES ALA   B217A    0.05   0.0   0.00   0.0   0.05   0.1   0.00   0.0   0.05   0.1", words),
-                         (217, "B", "ALA", 0.0))
+                         ("217", "B", "ALA", 0.0))
         # a residue that is not of interest, and a hetero residue without relative SASA
         self.assertIsNone(SurfaceTools.parse_rsa_line("RES GLY  A023    20.72  19.2  11.27  17.6   9.45  21.5  11.30  15.9   9.42  25.7", words))
         self.assertIsNone(SurfaceTools.parse_rsa_line("RES PSU  AA61    164.53   N/A  83.09   N/A  81.44   N/A  21.0   N/A  10.0   N/A", words))
         # the PDB layouts still parse when words is given
         self.assertEqual(SurfaceTools.parse_rsa_line("RES LYS A  21   102.55  42.4  85.10  54.0  17.45  17.0  58.87  73.7  43.68  26.9", words),
-                         (21, "A", "LYS", 42.4))
+                         ("21", "A", "LYS", 42.4))
 
 
 def chain_a0_cif(directory, name, drop_ins_code=False):

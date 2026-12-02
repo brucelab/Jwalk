@@ -66,13 +66,13 @@ class FirstConformation(unittest.TestCase):
 
     def test_first_conformation_by_default(self):
         a = self.atoms()
-        self.assertEqual((a[1, "CA"].x, a[1, "CA"].y), (1.0, 0.0))   # A, though B has more occupancy
-        self.assertEqual(a[2, "CA"].res, "SER")                       # the first residue type
-        self.assertIn((2, "OG"), a)
+        self.assertEqual((a["1", "CA"].x, a["1", "CA"].y), (1.0, 0.0))   # A, though B has more occupancy
+        self.assertEqual(a["2", "CA"].res, "SER")                       # the first residue type
+        self.assertIn(("2", "OG"), a)
 
     def test_highest_occupancy_as_before(self):
         a = self.atoms(first_conformation=False)
-        self.assertEqual((a[1, "CA"].x, a[1, "CA"].y), (1.0, 2.0))   # B, the higher occupancy
+        self.assertEqual((a["1", "CA"].x, a["1", "CA"].y), (1.0, 2.0))   # B, the higher occupancy
 
     def test_one_atom_per_name(self):
         s = PDBTools.read_PDB_file(self.pdb)

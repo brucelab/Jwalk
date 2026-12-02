@@ -37,7 +37,7 @@ from test_ligand import run_jwalk, read_crosslink_list
 HAVE_FREESASA = shutil.which("freesasa") is not None
 
 # in Examples/test.pdb (chain A): ARG 60 and GLN 54 are exposed, LYS 21 is a lysine
-ARG, GLN, LYS = 60, 54, 21
+ARG, GLN, LYS = "60", "54", "21"
 
 
 def renamed_copy(pdb, sites, directory):
@@ -45,7 +45,7 @@ def renamed_copy(pdb, sites, directory):
     out = os.path.join(directory, os.path.basename(pdb))
     with open(pdb) as f, open(out, "w") as g:
         for line in f:
-            if line.startswith(("ATOM", "HETATM")) and (int(line[22:26]), line[21]) in sites:
+            if line.startswith(("ATOM", "HETATM")) and (line[22:26].strip(), line[21]) in sites:
                 line = line[:17] + "LYS" + line[20:]
             g.write(line)
     return out
@@ -57,7 +57,7 @@ def sites_in(result):
     for pair in result:
         for atom in pair:
             _, num, chain, _ = atom.split("-")
-            ends.add((int(num), chain))
+            ends.add((num, chain))
     return ends
 
 
@@ -73,17 +73,17 @@ def run_jwalk_raw(pdb, *options):
 class ParseSites(unittest.TestCase):
 
     def test_command_line_list(self):
-        self.assertEqual(PDBTools.parse_lys_sites("A:33,G:105,Si:49"), [(33, "A"), (105, "G"), (49, "Si")])
+        self.assertEqual(PDBTools.parse_lys_sites("A:33,G:105,Si:49"), [("33", "A"), ("105", "G"), ("49", "Si")])
 
     def test_file_with_lines_spaces_and_comments(self):
         text = "A:33\n# a comment\nG:105, Si:49   # chain Si\n\nA:33\n"
-        self.assertEqual(PDBTools.parse_lys_sites(text), [(33, "A"), (105, "G"), (49, "Si")])
+        self.assertEqual(PDBTools.parse_lys_sites(text), [("33", "A"), ("105", "G"), ("49", "Si")])
 
     def test_case_of_chain_is_kept(self):
-        self.assertEqual(PDBTools.parse_lys_sites("Si:49,SI:49"), [(49, "Si"), (49, "SI")])
+        self.assertEqual(PDBTools.parse_lys_sites("Si:49,SI:49"), [("49", "Si"), ("49", "SI")])
 
     def test_no_chain_and_negative_number(self):
-        self.assertEqual(PDBTools.parse_lys_sites(":56,A:-3"), [(56, " "), (-3, "A")])
+        self.assertEqual(PDBTools.parse_lys_sites(":56,A:-3"), [("56", " "), ("-3", "A")])
 
     def test_bad_entries_are_named(self):
         with self.assertRaises(ValueError) as cm:
@@ -97,9 +97,9 @@ class ApplySites(unittest.TestCase):
     def test_every_atom_renamed_and_originals_reported(self):
         s = PDBTools.read_PDB_file(TEST_PDB)
         before = {(a.res_no, a.chain): a.res for a in s.atomList}
-        renamed, missing, no_ca = PDBTools.apply_lys_sites(s, [(ARG, "A"), (GLN, "A"), (LYS, "A"), (9999, "A"), (ARG, "B")])
+        renamed, missing, no_ca = PDBTools.apply_lys_sites(s, [(ARG, "A"), (GLN, "A"), (LYS, "A"), ("9999", "A"), (ARG, "B")])
         self.assertEqual(renamed, {(ARG, "A"): "ARG", (GLN, "A"): "GLN", (LYS, "A"): "LYS"})
-        self.assertEqual(missing, [(9999, "A"), (ARG, "B")])
+        self.assertEqual(missing, [("9999", "A"), (ARG, "B")])
         self.assertEqual(no_ca, [])
         for a in s.atomList:
             key = (a.res_no, a.chain)
@@ -138,8 +138,8 @@ class CommandLine(unittest.TestCase):
 
     def test_same_as_renamed_file(self):
         sites = {(ARG, "A"), (GLN, "A")}
-        listed, out = self.run_ok(TEST_PDB, "-lys_sites", "A:%d,A:%d" % (ARG, GLN))
-        self.assertIn("treating as LYS: A:%d (ARG), A:%d (GLN)" % (ARG, GLN), out)
+        listed, out = self.run_ok(TEST_PDB, "-lys_sites", "A:%s,A:%s" % (ARG, GLN))
+        self.assertIn("treating as LYS: A:%s (ARG), A:%s (GLN)" % (ARG, GLN), out)
         tmp = tempfile.mkdtemp(prefix="jwalk_test_")
         self.dirs.append(tmp)
         converted, _ = self.run_ok(renamed_copy(TEST_PDB, sites, tmp))
@@ -150,7 +150,7 @@ class CommandLine(unittest.TestCase):
         self.assertGreater(len(listed), len(plain))
 
     def test_cif_same_as_pdb(self):
-        site = "A:%d,A:%d" % (ARG, GLN)
+        site = "A:%s,A:%s" % (ARG, GLN)
         from_pdb, _ = self.run_ok(TEST_PDB, "-lys_sites", site)
         from_cif, _ = self.run_ok(TEST_CIF, "-lys_sites", site)
         self.assertEqual({tuple(sorted(k)): v for k, v in from_pdb.items()},
@@ -161,13 +161,13 @@ class CommandLine(unittest.TestCase):
         self.dirs.append(tmp)
         path = os.path.join(tmp, "sites.txt")
         with open(path, "w") as f:
-            f.write("# sites\nA:%d\nA:%d\n" % (ARG, GLN))
+            f.write("# sites\nA:%s\nA:%s\n" % (ARG, GLN))
         from_file, _ = self.run_ok(TEST_PDB, "-lys_sites", path)
-        from_list, _ = self.run_ok(TEST_PDB, "-lys_sites", "A:%d,A:%d" % (ARG, GLN))
+        from_list, _ = self.run_ok(TEST_PDB, "-lys_sites", "A:%s,A:%s" % (ARG, GLN))
         self.assertEqual(from_file, from_list)
 
     def test_missing_site_is_a_warning(self):
-        directory, result = run_jwalk_raw(TEST_PDB, "-lys_sites", "A:%d,B:5" % ARG)
+        directory, result = run_jwalk_raw(TEST_PDB, "-lys_sites", "A:%s,B:5" % ARG)
         self.dirs.append(directory)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("B:5", result.stderr)
@@ -183,8 +183,8 @@ class CommandLine(unittest.TestCase):
     @unittest.skipUnless(HAVE_FREESASA, "freesasa not on PATH")
     def test_surface_finds_renamed_site_exposed(self):
         for structure in (TEST_PDB, TEST_CIF):
-            result, out = self.run_ok(structure, "-surface", "-lys_sites", "A:%d" % ARG)
-            self.assertNotIn("Residue %d-A-LYS is buried" % ARG, out, structure)
+            result, out = self.run_ok(structure, "-surface", "-lys_sites", "A:%s" % ARG)
+            self.assertNotIn("Residue %s-A-LYS is buried" % ARG, out, structure)
             self.assertIn((ARG, "A"), sites_in(result), structure)
 
 
