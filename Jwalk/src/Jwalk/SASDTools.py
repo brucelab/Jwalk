@@ -743,7 +743,7 @@ def get_euclidean_distances(sasds, pdb, aa1, aa2, structure=None):
                     float(line[38:46].strip()),
                     float(line[46:54].strip())]
         for k,v in residues.items():
-            coords[int(k[0]),k[1]] = v
+            coords[k[0],k[1]] = v
 
     sasds_and_eucs = {}
     

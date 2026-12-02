@@ -223,10 +223,12 @@ def process_input_crosslinks(uv_xl):
             if len(chain2) == 0:
                 chain2 = " "
                 
-            aa1.append([int(col[0]),chain1])
-            aa2.append([int(col[2]),chain2])
-            
-            crosslink_pairs.append([(int(col[0]),chain1),(int(col[2]),chain2)])
+            res1 = col[0].strip()
+            res2 = col[2].strip()
+            aa1.append([res1,chain1])
+            aa2.append([res2,chain2])
+
+            crosslink_pairs.append([(res1,chain1),(res2,chain2)])
             '''
             if (int(col[0]),chain1,c) in xl_pair:
                 c +=1
