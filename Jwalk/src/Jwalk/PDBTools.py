@@ -293,7 +293,10 @@ class BioPyAtom:
         #('3ukr_test', 0, 'G', (' ', 113, ' '), ('CA', ' '))
         self.res = atom.get_parent().get_resname()
         self.chain = atom.get_full_id()[2]
-        self.res_no = int(self.fullid[3][1])
+        self.res_no = str(self.fullid[3][1])
+        _ins_code = self.fullid[3][2].strip()
+        if _ins_code:
+            self.res_no += "^" + _ins_code
         self.icode = ""
         if atom.is_disordered()==1:
             self.icode = "D"
@@ -643,7 +646,7 @@ def read_PDB_file(filename,hetatm=False,water=False,first_conformation=True):
 
         return BioPy_Structure(atomList, filename, header, footer)
 
-_LYS_SITE = re.compile(r"^([^:\s]*):(-?\d+)$")
+_LYS_SITE = re.compile(r"^([^:\s]*):(-?\d+(?:\^\S+)?)$")
 
 def parse_lys_sites(text):
 
@@ -672,7 +675,7 @@ def parse_lys_sites(text):
             if not match:
                 bad.append(word)
                 continue
-            site = (int(match.group(2)), match.group(1) or " ")
+            site = (match.group(2), match.group(1) or " ")
             if site not in sites:
                 sites.append(site)
     if bad:
@@ -717,7 +720,7 @@ def apply_lys_sites(structure, sites):
 
 def site_label(site):
     """chain:residue for messages, e.g. A:33 (":56" for no chain)."""
-    return "%s:%d" % (site[1].strip(), site[0])
+    return "%s:%s" % (site[1].strip(), site[0])
 
 # a value of an mmCIF row: a word, or text in single or double quotes, where a quote ends the text
 # only when white space follows it (O5' and "O5'" are both one value)
@@ -905,8 +908,8 @@ def write_sasd_to_txt(sasds,pdb):
 		for xl in sasds:
 			(aa1,chain1,res1)=xl[0]
 			(aa2,chain2,res2)=xl[1]
-			atom1 = ('%s-%d-%s-CA' % (res1,aa1,chain1) )
-			atom2 = ('%s-%d-%s-CA' % (res2,aa2,chain2) )
+			atom1 = ('%s-%s-%s-CA' % (res1,aa1,chain1) )
+			atom2 = ('%s-%s-%s-CA' % (res2,aa2,chain2) )
 			sasd=xl[2]
 			ed=xl[3]
 			outf.write(' '.join('{0:<13}'.format(col) for col in [index,pdb,atom1,atom2,sasd,ed]))
@@ -951,7 +954,7 @@ def write_sasd_to_pdb(dens_map,sasds,pdb):
 			(aa2,chain2,res2)=xl[1]
 			sasd=xl[2]
 			count = 1
-			pdb.write('MODEL %d %s%d%s-%s%d%s\n' % (m_count,res1,aa1,chain1,res2,aa2,chain2))
+			pdb.write('MODEL %d %s%s%s-%s%s%s\n' % (m_count,res1,aa1,chain1,res2,aa2,chain2))
 			m_count = m_count+1
 			lines = []
 			for (x,y,z) in path_coord[xl]:

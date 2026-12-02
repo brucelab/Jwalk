@@ -23,7 +23,7 @@ from multiprocessing import Pool
 
 from Jwalk import GridTools, SASDTools
 
-_SITE = r"([^:\s]*):(-?\d+)"
+_SITE = r"([^:\s]*):(-?\d+(?:\^\S+)?)"
 _PAIR = re.compile(r"^%s-%s$" % (_SITE, _SITE))
 
 
@@ -55,8 +55,8 @@ def parse_pairs(text):
             if not match:
                 bad.append(word)
                 continue
-            a = (int(match.group(2)), match.group(1) or " ")
-            b = (int(match.group(4)), match.group(3) or " ")
+            a = (match.group(2), match.group(1) or " ")
+            b = (match.group(4), match.group(3) or " ")
             if a == b:
                 bad.append(word)
                 continue
