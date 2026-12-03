@@ -11,9 +11,11 @@
 #         src/venv/bin/python -m unittest discover -s tests -v
 #===============================================================================
 
+import multiprocessing
 import os
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -114,6 +116,27 @@ class Workers(unittest.TestCase):
         self.assertGreater(PairTools.available_memory(), 0)
         # a grid far larger than the memory still gets one worker
         self.assertEqual(PairTools.worker_count(8, 100, 10 ** 15), 1)
+
+    def test_falls_back_to_sysconf_without_proc_meminfo(self):
+        # simulate a platform with no /proc/meminfo (e.g. macOS): available_memory() should
+        # still find a positive figure via os.sysconf rather than giving up
+        real_open = open
+        def no_proc_meminfo(path, *args, **kwargs):
+            if path == "/proc/meminfo":
+                raise OSError("no such file")
+            return real_open(path, *args, **kwargs)
+        with mock.patch("builtins.open", side_effect=no_proc_meminfo):
+            self.assertGreater(PairTools.available_memory(), 0)
+
+    def test_worker_count_is_one_without_available_memory(self):
+        # memory genuinely undeterminable on this platform: don't run an unmetered pool
+        with mock.patch.object(PairTools, "available_memory", return_value=None):
+            self.assertEqual(PairTools.worker_count(8, 100, 1000), 1)
+
+    def test_worker_count_is_one_without_fork(self):
+        # the memory estimate assumes workers share memory via fork; without it, don't trust it
+        with mock.patch.object(multiprocessing, "get_all_start_methods", return_value=["spawn"]):
+            self.assertEqual(PairTools.worker_count(8, 100, 1000, available=2 ** 40), 1)
 
 
 if __name__ == "__main__":

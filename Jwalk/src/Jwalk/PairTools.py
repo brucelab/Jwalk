@@ -18,6 +18,7 @@
 
 import gc
 import multiprocessing
+import os
 import re
 from collections import OrderedDict
 from concurrent.futures import ProcessPoolExecutor
@@ -81,13 +82,25 @@ def ordered(start, end):
 
 
 def available_memory():
-    """Bytes of memory available to new processes (MemAvailable of /proc/meminfo), or None."""
+    """
+    Bytes of memory available to new processes, or None if that can't be determined.
+
+    Reads MemAvailable from /proc/meminfo on Linux. Elsewhere (e.g. macOS), falls back to
+    os.sysconf, which reports free physical pages rather than Linux's more conservative
+    "available" figure (free pages the kernel could reclaim, such as cache, without
+    swapping) -- so it can allow a few more or fewer workers than Linux would for the same
+    free memory, but it is the best estimate those platforms expose.
+    """
     try:
         with open("/proc/meminfo") as f:
             for line in f:
                 if line.startswith("MemAvailable:"):
                     return int(line.split()[1]) * 1024
     except (OSError, ValueError, IndexError):
+        pass
+    try:
+        return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (ValueError, OSError, AttributeError):
         pass
     return None
 
@@ -106,13 +119,21 @@ def worker_count(ncpus, tasks, voxels, available=None, share=0.5):
     share of the available memory (always at least 1), so that a very large structure runs
     with fewer workers instead of running the machine out of memory.
 
+    Returns 1 (instead of an unmetered ncpus-sized pool) if the available memory can't be
+    determined, or if this platform has no "fork" start method: the memory estimate assumes
+    workers share the parent's memory rather than each getting their own copy of it, which
+    only holds under fork.
+
     """
     n = max(1, min(ncpus, tasks))
+    if "fork" not in multiprocessing.get_all_start_methods():
+        return 1
     if available is None:
         available = available_memory()
-    if available is not None:
-        per_worker = WORKER_BYTES_PER_VOXEL * voxels + WORKER_BYTES_FIXED
-        n = max(1, min(n, int(share * available // per_worker)))
+    if available is None:
+        return 1
+    per_worker = WORKER_BYTES_PER_VOXEL * voxels + WORKER_BYTES_FIXED
+    n = max(1, min(n, int(share * available // per_worker)))
     return n
 
 
