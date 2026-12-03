@@ -289,16 +289,21 @@ class LongChainIds(unittest.TestCase):
             self.assertTrue(f.readline().startswith("MODEL 1 LYS27A0-LYS36Az"))
 
     def test_rsa_words(self):
-        residues = {("22", "A0", "GLU"): None, ("148", "Az", "LYS"): None, ("217", "B", "ALA"): None}
+        residues = {("22", "A0", "GLU"): None, ("148", "Az", "LYS"): None, ("217", "B", "ALA"): None,
+                    ("217^A", "B", "SER"): None}
         words = SurfaceTools.rsa_words(residues)
         self.assertEqual(words[("GLU", "A022")], ("22", "A0", "GLU"))
         self.assertEqual(SurfaceTools.parse_rsa_line("RES GLU  A022    111.28  64.7  45.52  34.9  65.75 157.6  60.15 100.3  51.13  45.6", words),
                          ("22", "A0", "GLU", 64.7))
         self.assertEqual(SurfaceTools.parse_rsa_line("RES LYS  Az148   241.12 120.4 169.60 107.0  71.52 161.4 169.60 110.2  71.52 155.2", words),
                          ("148", "Az", "LYS", 120.4))
-        # insertion code on the residue number
-        self.assertEqual(SurfaceTools.parse_rsa_line("RES ALA   B217A    0.05   0.0   0.00   0.0   0.05   0.1   0.00   0.0   0.05   0.1", words),
-                         ("217", "B", "ALA", 0.0))
+        # insertion code on the residue number, requested and so matched exactly
+        self.assertEqual(SurfaceTools.parse_rsa_line("RES SER   B217A    0.05   0.0   0.00   0.0   0.05   0.1   0.00   0.0   0.05   0.1", words),
+                         ("217^A", "B", "SER", 0.0))
+        # an inserted residue that was not requested must not alias to the base residue sharing
+        # its number (217): stripping its insertion code to match would report 217 as exposed
+        # using 217A's own accessibility, which may be a different residue entirely
+        self.assertIsNone(SurfaceTools.parse_rsa_line("RES ALA   B217A    0.05   0.0   0.00   0.0   0.05   0.1   0.00   0.0   0.05   0.1", words))
         # a residue that is not of interest, and a hetero residue without relative SASA
         self.assertIsNone(SurfaceTools.parse_rsa_line("RES GLY  A023    20.72  19.2  11.27  17.6   9.45  21.5  11.30  15.9   9.42  25.7", words))
         self.assertIsNone(SurfaceTools.parse_rsa_line("RES PSU  AA61    164.53   N/A  83.09   N/A  81.44   N/A  21.0   N/A  10.0   N/A", words))

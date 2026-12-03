@@ -28,7 +28,6 @@ import tempfile
 from Jwalk import PDBTools
 import os
 import re
-import string
 
 def expand_points(atom,sphere):
     """ Exapnd the unit sphere around specific x,y,z point and returns surface points"""
@@ -268,8 +267,10 @@ def parse_rsa_line(line, words=None):
 
     With mmCIF input freesasa runs the chain label and the residue number together (A022 is
     residue 22 of chain A0). Such a line is matched against words, the output of rsa_words for
-    the residues of interest, first as written and then without a trailing insertion code; if it
-    is not there, the line is not a residue of interest and None is returned.
+    the residues of interest, exactly as written; if it is not there, the line is not a residue
+    of interest and None is returned. The match is exact rather than stripping a trailing
+    insertion code, so an unrequested, inserted residue (217A) is never matched against a
+    requested base residue (217) and reported under the wrong one's name.
 
     Arguments:
 
@@ -287,7 +288,7 @@ def parse_rsa_line(line, words=None):
 
     if words and len(col) == 13:
         word = col[2]
-        key = (col[1], word) if (col[1], word) in words else (col[1], word.rstrip(string.ascii_letters))
+        key = (col[1], word)
         if key not in words:
             # not a residue of interest; the word is not a residue number, so it is not read as one
             return None
