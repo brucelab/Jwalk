@@ -17,9 +17,11 @@
 #===============================================================================
 
 import gc
+import multiprocessing
 import re
 from collections import OrderedDict
-from multiprocessing import Pool
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 
 from Jwalk import GridTools, SASDTools
 
@@ -268,17 +270,33 @@ def calculate_pairs(structure, pairs, vox, max_dist, ncpus, aa="LYS", legacy_sph
     if workers > 1:
         # the workers share the parent's memory until they write to it; the garbage collector
         # would write to every object of the structure (millions for a large one) in each
-        # worker, so the objects made so far are kept out of its reach while the workers run
+        # worker, so the objects made so far are kept out of its reach while the workers run.
+        # Sharing this way needs fork: worker_count's memory estimate does not include a copy
+        # of initargs, which spawn/forkserver would send each worker instead of sharing it.
+        try:
+            mp_context = multiprocessing.get_context("fork")
+        except ValueError:
+            mp_context = None  # fork unavailable on this platform; fall back to its default
         gc.collect()
         gc.freeze()
         try:
-            with Pool(workers, init_worker, initargs) as pool:
-                results = list(pool.imap(group_task, tasks, chunksize=1))
+            with ProcessPoolExecutor(workers, mp_context=mp_context, initializer=init_worker,
+                                     initargs=initargs) as pool:
+                try:
+                    results = list(pool.map(group_task, tasks, chunksize=1))
+                except BrokenProcessPool as e:
+                    # a worker died without reporting a result (e.g. killed for memory);
+                    # multiprocessing.Pool.imap would hang here instead of raising
+                    raise RuntimeError("a Jwalk worker process ended unexpectedly, likely killed "
+                                       "for memory; try fewer -ncpus or a smaller structure") from e
         finally:
             gc.unfreeze()
     else:
-        init_worker(*initargs)
-        results = [group_task(t) for t in tasks]
+        try:
+            init_worker(*initargs)
+            results = [group_task(t) for t in tasks]
+        finally:
+            shared.clear()  # otherwise this process keeps the surface and atom lists resident
 
     by_pair = {}
     for out in results:
