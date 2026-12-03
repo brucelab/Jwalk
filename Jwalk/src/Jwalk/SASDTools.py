@@ -509,6 +509,16 @@ def calculate_specific_SASD(single_crosslink, aa1_voxels, aa2_voxels, dens_map, 
                                     aa2_voxels, dens_map, aa1_CA, aa2_CA, max_dist, vox, grid)[0]
 
 
+def res_no_key(res_no):
+    """
+    (number, insertion code) from a residue number such as "52^A", so two residue numbers sort
+    numerically (as plain ints always did) instead of as the strings they are now, where "125"
+    sorts before "26". The insertion code only breaks a tie between residues sharing a number.
+    """
+    num, _, ins = str(res_no).partition("^")
+    return int(num), ins
+
+
 def calculate_SASDs(start_residue, aa1_voxels, aa2_voxels, dens_map, aa1_CA, aa2_CA,
                     max_dist, vox, grid=None, targets=None, original=False):
 
@@ -579,7 +589,7 @@ def calculate_SASDs(start_residue, aa1_voxels, aa2_voxels, dens_map, aa1_CA, aa2
         elif end_residue[1] < start_residue[1]:
             sasds[end_residue, start_residue, shortest_distance] = path
         # if both on the same chain, then ordered to go numerically
-        elif start_residue[0] < end_residue[0]:
+        elif res_no_key(start_residue[0]) < res_no_key(end_residue[0]):
             sasds[start_residue, end_residue, shortest_distance] = path
         else:
             sasds[end_residue, start_residue, shortest_distance] = path

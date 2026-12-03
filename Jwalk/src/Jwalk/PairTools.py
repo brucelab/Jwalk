@@ -77,7 +77,7 @@ def ordered(start, end):
         return start, end
     if end[1] < start[1]:
         return end, start
-    return (start, end) if start[0] < end[0] else (end, start)
+    return (start, end) if SASDTools.res_no_key(start[0]) < SASDTools.res_no_key(end[0]) else (end, start)
 
 
 def available_memory():
