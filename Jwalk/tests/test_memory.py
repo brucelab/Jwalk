@@ -72,7 +72,8 @@ class Surface(unittest.TestCase):
 
     def test_remove_gives_surface_without_atoms(self):
         atoms = self.structure.atomList
-        some = [a for a in atoms if a.res_no in (21, 26, 60) and a.atom_name not in GridTools.BACKBONE]
+        some = [a for a in atoms if a.res_no in ("21", "26", "60") and a.atom_name not in GridTools.BACKBONE]
+        self.assertTrue(some)  # otherwise this test removes nothing and compares two equal surfaces
         rest = [a for a in atoms if a not in some]
         full = self.grid()
         GridTools.add_spheres(full, self.centres(full))
