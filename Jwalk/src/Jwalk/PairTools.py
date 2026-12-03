@@ -136,10 +136,10 @@ def shared_data(structure, grid, sites, aa, max_dist, vox, legacy_spheres):
     base_CA, _ = GridTools.markCAlphas(base, structure, aa, aa)
     base = GridTools.generate_solvent_accessible_surface(base, structure, base_CA, base_CA,
                                                          legacy_spheres=legacy_spheres)
-    ca_atoms = [atom for atom in structure.atomList if atom.atom_name == "CA"]
+    ca_atoms = [atom for atom in structure.atomList if atom.atom_name == "CA" and atom.is_polymer]
     site_atoms = {}
     for atom in structure.atomList:
-        if (atom.res_no, atom.chain) in sites:
+        if (atom.res_no, atom.chain) in sites and atom.is_polymer:
             site_atoms.setdefault((atom.res_no, atom.chain), []).append(atom)
     return base, base_CA, ca_atoms, site_atoms, aa, max_dist, vox, legacy_spheres
 
@@ -312,7 +312,7 @@ def get_euclidean_distances(sasds, pdb, structure):
     original = []
     for atom in structure.atomList:
         site = (atom.res_no, atom.chain)
-        if site in ends and atom.res != ends[site]:
+        if site in ends and atom.res != ends[site] and atom.is_polymer:
             original.append((atom, atom.res))
             atom.res = ends[site]
     try:

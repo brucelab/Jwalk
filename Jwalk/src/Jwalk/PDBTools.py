@@ -286,6 +286,11 @@ class BioPyAtom:
         else:
             self.record_name = "ATOM" # was pdbString[:6].strip() as "ATOM"
 #             res.id[0] == "W" or res.id[0][0]=="H": #skip water and hetero residues
+        # true for an ATOM record or a modified residue of a chain (e.g. MSE); false for a water
+        # or ligand/ion. read_PDB_file() sets this correctly for HETATM/water; a plain ATOM is
+        # polymer by construction. Lets code matching a site by (res_no, chain) exclude a ligand
+        # or ion that happens to share the number instead of mistaking it for the site's residue.
+        self.is_polymer = True
         self.serial = atom.get_serial_number()
         self.atom_name = atom.get_name()
         self.alt_loc = atom.get_altloc() #Return alternative location specifier.
@@ -342,6 +347,7 @@ class BioPyAtom:
         atom.chain = self.chain
         atom.res_no = self.res_no
         atom.icode = self.icode
+        atom.is_polymer = self.is_polymer
         atom.init_x = self.init_x
         atom.init_y = self.init_y
         atom.init_z = self.init_z
@@ -631,10 +637,14 @@ def read_PDB_file(filename,hetatm=False,water=False,first_conformation=True):
                         atomList.append(BioPyAtom(atom))
             elif hetfield[0]=="H":
                 for atom in res:
-                    hetatomList.append(BioPyAtom(atom))
+                    next_atom = BioPyAtom(atom)
+                    next_atom.is_polymer = False
+                    hetatomList.append(next_atom)
             elif hetfield[0]=="W":
                 for atom in res:
-                    wateratomList.append(BioPyAtom(atom))
+                    next_atom = BioPyAtom(atom)
+                    next_atom.is_polymer = False
+                    wateratomList.append(next_atom)
             else:
                 for atom in res:
                     if not is_hydrogen(atom, mmcif):
@@ -709,7 +719,7 @@ def apply_lys_sites(structure, sites):
     renamed, has_ca = {}, set()
     for atom in structure.atomList:
         key = (atom.res_no, atom.chain)
-        if key in wanted:
+        if key in wanted and atom.is_polymer:
             renamed.setdefault(key, atom.res)
             if atom.atom_name == "CA":
                 has_ca.add(key)
