@@ -468,8 +468,12 @@ class BioPyAtom:
         line += self.alt_loc.ljust(1)
         line += self.res.ljust(3)+' '
         line += self.chain.ljust(1)
-        line += str(self.res_no).rjust(4)
-        line += str(self.icode).ljust(1)+'   '
+        # self.res_no may carry an insertion code as "<number>^<code>" (see __init__); split it
+        # back into the PDB's own residue-number and insertion-code columns so a residue such as
+        # "52^A" round-trips as a valid record instead of overflowing the number field
+        res_no, _, ins_code = str(self.res_no).partition("^")
+        line += res_no.rjust(4)
+        line += (ins_code or str(self.icode)).ljust(1)+'   '
         x = '%.3f' % self.x
         y = '%.3f' % self.y
         z = '%.3f' % self.z
