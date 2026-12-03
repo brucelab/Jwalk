@@ -739,7 +739,11 @@ def get_euclidean_distances(sasds, pdb, aa1, aa2, structure=None):
                         chain = " "
                     else:
                         chain = line[21:22].strip()
-                    residues[line[22:26].strip(),chain] = [float(line[30:38].strip()),
+                    res_no = line[22:26].strip()
+                    ins_code = line[26:27].strip()
+                    if ins_code:
+                        res_no += "^" + ins_code
+                    residues[res_no,chain] = [float(line[30:38].strip()),
                     float(line[38:46].strip()),
                     float(line[46:54].strip())]
         for k,v in residues.items():
