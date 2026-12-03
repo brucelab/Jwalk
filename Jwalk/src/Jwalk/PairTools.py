@@ -248,6 +248,8 @@ def calculate_pairs(structure, pairs, vox, max_dist, ncpus, aa="LYS", legacy_sph
 
     has_ca, names = set(), {}
     for atom in structure.atomList:
+        if not atom.is_polymer:
+            continue
         site = (atom.res_no, atom.chain)
         names.setdefault(site, atom.res)
         if atom.atom_name == "CA":
