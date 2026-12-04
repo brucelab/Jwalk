@@ -22,7 +22,7 @@
 #
 # ===============================================================================
 
-from Jwalk import PDBTools, GridTools, SurfaceTools, SASDTools
+from Jwalk import PDBTools, GridTools, SurfaceTools, SASDTools, PairTools
 import math
 import os
 import sys
@@ -87,8 +87,36 @@ parser.add_argument('-includebugs', action="store_true",
 					help='reproduce the output of the original Jwalk (commit 72fac51): its path extraction, which overestimates a SASD when two residues share a surface voxel, and its surface spheres chosen by the first letter of the atom name (with -ligand, P and metals then get no sphere), and for PDB input its Euclidean distances from the last of any alternate locations of a C-alpha')
 parser.add_argument('-ncpus', nargs=1, type=int,
 					help='specify number of cpus to use')
+parser.add_argument('-lys_sites', nargs=1, metavar='SITES',
+					help='treat these chain:residue sites as lysine, whatever residue they are in the file: '
+						 'a list such as A:33,G:105,Si:49 or a file of such sites (one per line or comma separated)')
+parser.add_argument('-pairs', nargs=1, metavar='PAIRS',
+					help='calculate only these residue pairs, each exactly as a lysine run with -lys_sites set to '
+						 'its non-lysine ends would: a list such as A:58-A:156,B:7-C:12 or a file of such pairs '
+						 '(one per line or comma separated)')
 
 args = parser.parse_args()
+
+def read_list(option, source, parse):
+	try:
+		if os.path.isfile(source):
+			with open(source) as f:
+				items = parse(f.read())
+		else:
+			items = parse(source)
+	except ValueError as error:
+		parser.error('argument %s: %s%s' % (option, error, '' if os.path.isfile(source) or ':' in source
+		                                    else ' (and no file of that name exists)'))
+	if not items:
+		parser.error('argument %s: none given' % option)
+	return items
+
+lys_sites = read_list('-lys_sites', args.lys_sites[0], PDBTools.parse_lys_sites) if args.lys_sites else []
+pairs = read_list('-pairs', args.pairs[0], PairTools.parse_pairs) if args.pairs else []
+if pairs:
+	for flag in ('xl_list', 'aa1', 'aa2', 'surface', 'includebugs'):
+		if getattr(args, flag):
+			parser.error('argument -pairs: not allowed with -%s' % flag)
 
 if args.vox and args.vox[0] < 1:
 	parser.error('argument -vox: voxel size must be a whole number of at least 1')
@@ -146,7 +174,8 @@ if args.ncpus:
 
 #######################################
 
-def runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand=False, includebugs=False):
+def runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand=False, includebugs=False,
+             lys_sites=None, pairs=None):
     """
         Execute Jwalk with processed command line options
 			
@@ -160,13 +189,52 @@ def runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand=
 			pdb_list: default is every .pdb, .cif and .mmcif file in the directory, unless otherwise stated
 			ligand: if True include non-water HETATM records when building the surface
 			includebugs: if True reproduce the original Jwalk's path extraction and surface spheres
-                
+			lys_sites: list of (res_no, chain) to treat as LYS (PDBTools.parse_lys_sites)
+			pairs: list of residue pairs to calculate, alone (PairTools.parse_pairs)
+
     """
+    failed = []
     for pdb in pdb_list:
-    
+
         print("calculating crosslinks on", pdb)
         # load pdb into Jwalk
-        structure_instance = PDBTools.read_PDB_file(pdb, hetatm=ligand)
+        # -includebugs keeps Biopython's choice of alternate conformation (highest occupancy), as the
+        # original Jwalk did; otherwise the first conformation, as XLinkDB measures distances
+        structure_instance = PDBTools.read_PDB_file(pdb, hetatm=ligand, first_conformation=not includebugs)
+        if len(structure_instance) == 0:
+            # e.g. a peptide of D-amino acids, which a PDB file writes entirely as HETATM and which
+            # is then read as ligand; the mmCIF file of the entry says these residues are polymer
+            hint = "" if PDBTools.is_mmcif(pdb) else (
+                " A PDB file cannot say which HETATM residues belong to a chain, so they are read as"
+                " ligands; if the chain is HETATM only (e.g. D-amino acids), use the mmCIF file instead.")
+            print("jwalk: skipping %s: no polymer atoms were read.%s" % (pdb, hint), file=sys.stderr)
+            failed.append(pdb)
+            continue
+        renamed = {}
+        if lys_sites:
+            renamed, missing, no_ca = PDBTools.apply_lys_sites(structure_instance, lys_sites)
+            changed = ["%s (%s)" % (PDBTools.site_label(s), renamed[s]) for s in lys_sites
+                       if s in renamed and renamed[s] != "LYS"]
+            already = [PDBTools.site_label(s) for s in lys_sites if renamed.get(s) == "LYS"]
+            if changed:
+                print("treating as LYS:", ", ".join(changed))
+            if already:
+                print("already LYS:", ", ".join(already))
+            for label, sites in (("not found in", missing), ("have no CA atom in", no_ca)):
+                if sites:
+                    print("jwalk: warning: -lys_sites %s %s, skipped" % (
+                        ", ".join(PDBTools.site_label(s) for s in sites), label + " " + pdb), file=sys.stderr)
+        if pairs:
+            # each pair as a lysine run with -lys_sites set to its non-lysine ends would give it
+            sasds, grid, skipped = PairTools.calculate_pairs(structure_instance, pairs, vox, max_dist, ncpus)
+            for (a, b), reason in skipped:
+                print("jwalk: no SASD for %s-%s: %s" % (PDBTools.site_label(a), PDBTools.site_label(b), reason),
+                      file=sys.stderr)
+            sasds = PairTools.get_euclidean_distances(sasds, pdb, structure_instance)
+            PDBTools.write_sasd_to_txt(sasds, pdb)
+            PDBTools.write_sasd_to_pdb(grid, sasds, pdb)
+            print(len(sasds), "SASDs calculated")
+            continue
         # generate grid of voxel size (vox) that encapsulates pdb
         grid = GridTools.makeGrid(structure_instance, vox)
     
@@ -180,9 +248,11 @@ def runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand=
         if surface == True:
             # check more rigorously if residues are solvent accessible or not
             # with -ligand, freesasa sees the same hetero atoms as the grid does
-            aa1_CA = SurfaceTools.check_solvent_accessibility_freesasa(pdb, aa1_CA, ACCESS_BIN, xl_list, hetatm=ligand)
+            aa1_CA = SurfaceTools.check_solvent_accessibility_freesasa(pdb, aa1_CA, ACCESS_BIN, xl_list, hetatm=ligand,
+                                                                       renamed=renamed)
             if aa1 != aa2 or xl_list:
-                aa2_CA = SurfaceTools.check_solvent_accessibility_freesasa(pdb, aa2_CA, ACCESS_BIN, xl_list, hetatm=ligand)
+                aa2_CA = SurfaceTools.check_solvent_accessibility_freesasa(pdb, aa2_CA, ACCESS_BIN, xl_list, hetatm=ligand,
+                                                                           renamed=renamed)
             else:
                 aa2_CA = aa1_CA.copy()
                             
@@ -209,6 +279,8 @@ def runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand=
         PDBTools.write_sasd_to_txt(sasds, pdb)
         PDBTools.write_sasd_to_pdb(dens_map, sasds, pdb)
         print(len(sasds), "SASDs calculated")
-            
+    if failed:
+        sys.exit(1)
+
 if __name__ == "__main__":
-    runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand, includebugs)
+    runJwalk(max_dist, vox, surface, xl_list, aa1, aa2, ncpus, pdb_list, ligand, includebugs, lys_sites, pairs)

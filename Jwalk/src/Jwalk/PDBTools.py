@@ -233,10 +233,10 @@ REMARK    MODEL GENERATE WITH TEMPY
             y_momentTotal += y*m
             z_momentTotal += z*m
             massTotal += m
-            x_CoM = x_momentTotal/massTotal
-            y_CoM = y_momentTotal/massTotal
-            z_CoM = z_momentTotal/massTotal
-        return Vector(x_CoM, y_CoM, z_CoM)
+        if massTotal == 0:
+            # no atoms (the caller reports this); return the origin rather than fail here
+            return Vector(0.0, 0.0, 0.0)
+        return Vector(x_momentTotal/massTotal, y_momentTotal/massTotal, z_momentTotal/massTotal)
 
     def get_extreme_values(self):
         """
@@ -286,6 +286,11 @@ class BioPyAtom:
         else:
             self.record_name = "ATOM" # was pdbString[:6].strip() as "ATOM"
 #             res.id[0] == "W" or res.id[0][0]=="H": #skip water and hetero residues
+        # true for an ATOM record or a modified residue of a chain (e.g. MSE); false for a water
+        # or ligand/ion. read_PDB_file() sets this correctly for HETATM/water; a plain ATOM is
+        # polymer by construction. Lets code matching a site by (res_no, chain) exclude a ligand
+        # or ion that happens to share the number instead of mistaking it for the site's residue.
+        self.is_polymer = True
         self.serial = atom.get_serial_number()
         self.atom_name = atom.get_name()
         self.alt_loc = atom.get_altloc() #Return alternative location specifier.
@@ -293,7 +298,10 @@ class BioPyAtom:
         #('3ukr_test', 0, 'G', (' ', 113, ' '), ('CA', ' '))
         self.res = atom.get_parent().get_resname()
         self.chain = atom.get_full_id()[2]
-        self.res_no = int(self.fullid[3][1])
+        self.res_no = str(self.fullid[3][1])
+        _ins_code = self.fullid[3][2].strip()
+        if _ins_code:
+            self.res_no += "^" + _ins_code
         self.icode = ""
         if atom.is_disordered()==1:
             self.icode = "D"
@@ -339,6 +347,7 @@ class BioPyAtom:
         atom.chain = self.chain
         atom.res_no = self.res_no
         atom.icode = self.icode
+        atom.is_polymer = self.is_polymer
         atom.init_x = self.init_x
         atom.init_y = self.init_y
         atom.init_z = self.init_z
@@ -459,8 +468,12 @@ class BioPyAtom:
         line += self.alt_loc.ljust(1)
         line += self.res.ljust(3)+' '
         line += self.chain.ljust(1)
-        line += str(self.res_no).rjust(4)
-        line += str(self.icode).ljust(1)+'   '
+        # self.res_no may carry an insertion code as "<number>^<code>" (see __init__); split it
+        # back into the PDB's own residue-number and insertion-code columns so a residue such as
+        # "52^A" round-trips as a valid record instead of overflowing the number field
+        res_no, _, ins_code = str(self.res_no).partition("^")
+        line += res_no.rjust(4)
+        line += (ins_code or str(self.icode)).ljust(1)+'   '
         x = '%.3f' % self.x
         y = '%.3f' % self.y
         z = '%.3f' % self.z
@@ -542,7 +555,33 @@ def is_hydrogen(atom, by_element):
             return element in ("H", "D")
     return atom.get_id()[0] == "H"
 
-def read_PDB_file(filename,hetatm=False,water=False):
+def select_first_conformation(model):
+
+        """
+
+        Makes the first alternate conformation in the file the one used, for every atom that has
+        several (instead of Biopython's choice, the highest occupancy), and the first residue
+        name for a residue modelled as two residue types (instead of the last). This is the
+        conformation XLinkDB measures its Euclidean distances on: the first line of a residue.
+
+        Arguments:
+
+           *model*
+               Biopython model (structure[0])
+
+        """
+        for chain in model:
+            for res in chain.child_list:
+                residues = [res]
+                if res.is_disordered() == 2:  # one residue number, several residue types
+                    res.disordered_select(next(iter(res.child_dict)))
+                    residues = list(res.child_dict.values())
+                for r in residues:
+                    for atom in r.child_list:
+                        if atom.is_disordered():
+                            atom.disordered_select(next(iter(atom.child_dict)))
+
+def read_PDB_file(filename,hetatm=False,water=False,first_conformation=True):
 
         """
 
@@ -553,6 +592,9 @@ def read_PDB_file(filename,hetatm=False,water=False):
         (ligands, ions) are read only with hetatm=True and water only with water=True. A PDB file
         has no record of which HETATM residues belong to a chain, so there they count as ligands.
 
+        Of alternate conformations, the first in the file is used (select_first_conformation);
+        with first_conformation=False, Biopython's choice is kept, as the original Jwalk did.
+
         Arguments:
 
            *filename*
@@ -561,6 +603,8 @@ def read_PDB_file(filename,hetatm=False,water=False):
                include ligands and ions
            *water*
                include water
+           *first_conformation*
+               use the first alternate conformation (False: the highest occupancy)
 
         """
 
@@ -584,6 +628,9 @@ def read_PDB_file(filename,hetatm=False,water=False):
         footer = ''
         header = ''
 
+        if first_conformation:
+            select_first_conformation(structure[0])
+
         residues = structure[0].get_residues()
         for res in residues:
             hetfield, number, icode = res.get_id()
@@ -594,10 +641,14 @@ def read_PDB_file(filename,hetatm=False,water=False):
                         atomList.append(BioPyAtom(atom))
             elif hetfield[0]=="H":
                 for atom in res:
-                    hetatomList.append(BioPyAtom(atom))
+                    next_atom = BioPyAtom(atom)
+                    next_atom.is_polymer = False
+                    hetatomList.append(next_atom)
             elif hetfield[0]=="W":
                 for atom in res:
-                    wateratomList.append(BioPyAtom(atom))
+                    next_atom = BioPyAtom(atom)
+                    next_atom.is_polymer = False
+                    wateratomList.append(next_atom)
             else:
                 for atom in res:
                     if not is_hydrogen(atom, mmcif):
@@ -608,6 +659,82 @@ def read_PDB_file(filename,hetatm=False,water=False):
             atomList = append(atomList, wateratomList)
 
         return BioPy_Structure(atomList, filename, header, footer)
+
+_LYS_SITE = re.compile(r"^([^:\s]*):(-?\d+(?:\^\S+)?)$")
+
+def parse_lys_sites(text):
+
+    """
+
+    Reads a list of chain:residue sites, e.g. "A:33,G:105,Si:49", separated by commas, white
+    space or new lines; anything after a # on a line is a comment. The chain is the author chain
+    as written (case matters); ":56" is residue 56 of a structure with no chain letters.
+
+    Returns a list of (res_no, chain) in the order given, without repeats. Raises ValueError
+    naming the entries that are not chain:residue.
+
+    Arguments:
+
+       *text*
+           the list, as given on the command line or read from a file
+
+    """
+
+    sites, bad = [], []
+    for line in text.splitlines():
+        for word in re.split(r"[,\s]+", line.split("#")[0]):
+            if not word:
+                continue
+            match = _LYS_SITE.match(word)
+            if not match:
+                bad.append(word)
+                continue
+            site = (match.group(2), match.group(1) or " ")
+            if site not in sites:
+                sites.append(site)
+    if bad:
+        raise ValueError("not chain:residue (e.g. A:33): " + ", ".join(bad))
+    return sites
+
+def apply_lys_sites(structure, sites):
+
+    """
+
+    Renames every atom of each listed residue to LYS, so that Jwalk takes the site as a lysine
+    (for example a residue aligned to a crosslinked lysine of a homologous protein). The structure
+    is changed in memory only. All atoms of the residue keep their names and positions; Jwalk uses
+    the CA as the start point and clears the side chain from the grid as for any lysine.
+
+    Returns (renamed, missing, no_ca):
+       renamed  {(res_no, chain): original residue name} for every site found ("LYS" if it was one)
+       missing  sites not in the structure
+       no_ca    sites found but without a CA atom, which Jwalk needs as the start point
+
+    Arguments:
+
+       *structure*
+           BioPy_Structure from read_PDB_file
+       *sites*
+           list of (res_no, chain), as from parse_lys_sites
+
+    """
+
+    wanted = set(sites)
+    renamed, has_ca = {}, set()
+    for atom in structure.atomList:
+        key = (atom.res_no, atom.chain)
+        if key in wanted and atom.is_polymer:
+            renamed.setdefault(key, atom.res)
+            if atom.atom_name == "CA":
+                has_ca.add(key)
+            atom.res = "LYS"
+    missing = [s for s in sites if s not in renamed]
+    no_ca = [s for s in sites if s in renamed and s not in has_ca]
+    return renamed, missing, no_ca
+
+def site_label(site):
+    """chain:residue for messages, e.g. A:33 (":56" for no chain)."""
+    return "%s:%s" % (site[1].strip(), site[0])
 
 # a value of an mmCIF row: a word, or text in single or double quotes, where a quote ends the text
 # only when white space follows it (O5' and "O5'" are both one value)
@@ -795,8 +922,8 @@ def write_sasd_to_txt(sasds,pdb):
 		for xl in sasds:
 			(aa1,chain1,res1)=xl[0]
 			(aa2,chain2,res2)=xl[1]
-			atom1 = ('%s-%d-%s-CA' % (res1,aa1,chain1) )
-			atom2 = ('%s-%d-%s-CA' % (res2,aa2,chain2) )
+			atom1 = ('%s-%s-%s-CA' % (res1,aa1,chain1) )
+			atom2 = ('%s-%s-%s-CA' % (res2,aa2,chain2) )
 			sasd=xl[2]
 			ed=xl[3]
 			outf.write(' '.join('{0:<13}'.format(col) for col in [index,pdb,atom1,atom2,sasd,ed]))
@@ -841,7 +968,7 @@ def write_sasd_to_pdb(dens_map,sasds,pdb):
 			(aa2,chain2,res2)=xl[1]
 			sasd=xl[2]
 			count = 1
-			pdb.write('MODEL %d %s%d%s-%s%d%s\n' % (m_count,res1,aa1,chain1,res2,aa2,chain2))
+			pdb.write('MODEL %d %s%s%s-%s%s%s\n' % (m_count,res1,aa1,chain1,res2,aa2,chain2))
 			m_count = m_count+1
 			lines = []
 			for (x,y,z) in path_coord[xl]:

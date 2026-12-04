@@ -1,6 +1,6 @@
 # Treating chosen chain:residue sites as lysine (proposal)
 
-A proposed option that makes Jwalk treat a user-supplied list of `chain:residue` sites as LYS when it reads a structure. Nothing described here is implemented yet. Written 2026-11-13 after reading the code on the `optimize` branch.
+An option that makes Jwalk treat a user-supplied list of `chain:residue` sites as LYS when it reads a structure. Written 2026-11-13 as a proposal after reading the code on the `optimize` branch; implemented the same day on the `lys-sites` branch (see Implemented, at the end).
 
 ## Why
 
@@ -39,3 +39,25 @@ The fix is to match on `(res_no, chain)` and take the residue name from the mark
 ## Not done
 
 Not implemented, and no code was run for this note. The line counts are estimates from reading the code. The work would go on a new branch, since `optimize` is already pushed.
+
+## Implemented (2026-11-13, branch `lys-sites`)
+
+* `-lys_sites SITES`: either a list on the command line (`A:33,G:105,Si:49`) or a file of sites, one
+  per line or comma separated, with `#` comments. Answers to the open questions: the output names the
+  site LYS (as the converted files did); the renaming applies whatever residue types are searched for
+  (the sites become LYS, so they are sites of a `-lys` scan and of an `-aa1`/`-aa2` scan that includes
+  LYS); the format is `chain:residue`, the chain case-sensitive, `:56` for no chain.
+* `PDBTools.parse_lys_sites` reads the list; `PDBTools.apply_lys_sites` renames the atoms after
+  `read_PDB_file` and returns the original names, the sites not found, and the sites without a CA.
+  `jwalk` prints the renamed sites with their original names and warns (on stderr) about the others.
+* `-surface`: `check_solvent_accessibility_freesasa` takes `renamed` and looks residues up in the .rsa
+  (and in `rsa_words` for mmCIF) under their name in the file. Without this a renamed ARG of test.pdb
+  that freesasa finds 100% exposed was reported buried, for both PDB and mmCIF input.
+* Tests: `tests/test_lys_sites.py`. The results with `-lys_sites` are identical to those of a copy of
+  the file with those residues renamed to LYS (the old workaround), and identical for test.pdb and
+  test.cif.
+* Effect on other crosslinks: as with a renamed file, the side chain of a site is no longer an obstacle
+  and the site's voxels take part in the search. On 9SYG with three sites (A0:26 ARG, A1:8 ARG, A2:18
+  GLN), 42,007 SASDs became 42,239: 213 new ones from the three sites, 23 new ones between lysines
+  that were already sites (paths shortened past the opened side chains), 97 existing ones shorter, 19
+  longer, and 4 at 67-69 Å no longer listed.

@@ -28,7 +28,6 @@ import tempfile
 from Jwalk import PDBTools
 import os
 import re
-import string
 
 def expand_points(atom,sphere):
     """ Exapnd the unit sphere around specific x,y,z point and returns surface points"""
@@ -234,7 +233,9 @@ def rsa_words(residues, labels=None):
     words = {}
     clashes = {}
     for (num, chain, res) in residues:
-        key = (res, labels.get(chain, chain.strip()) + str(num))
+        # freesasa appends an insertion code straight to the number (A022), unlike Jwalk's own "^"
+        word_num = str(num).replace("^", "")
+        key = (res, labels.get(chain, chain.strip()) + word_num)
         if key in words:
             clashes.setdefault(key, [words[key]]).append((num, chain, res))
         else:
@@ -243,7 +244,7 @@ def rsa_words(residues, labels=None):
     if clashes:
         described = []
         for key, clashing in clashes.items():
-            described.append("%s (%s)" % (" and ".join("%s %d of chain %s" % (res, num, chain)
+            described.append("%s (%s)" % (" and ".join("%s %s of chain %s" % (res, num, chain)
                                                        for (num, chain, res) in clashing), key[1]))
         raise ValueError("freesasa names these residues by the same word, so their accessibility cannot "
                          "be told apart: " + "; ".join(described))
@@ -261,12 +262,15 @@ def parse_rsa_line(line, words=None):
     The columns are separated by whitespace rather than fixed, because freesasa 2.1 moved the
     chain to make room for longer chain labels. With a chain the line is
     RES LYS A 21 ABS REL ... (14 fields), without one RES LYS 21 ABS REL ... (13 fields).
-    An insertion code on the residue number is dropped, as it is everywhere else in Jwalk.
+    An insertion code on the residue number (appended directly, as freesasa writes it) is kept,
+    joined to the number with "^" as everywhere else in Jwalk.
 
     With mmCIF input freesasa runs the chain label and the residue number together (A022 is
     residue 22 of chain A0). Such a line is matched against words, the output of rsa_words for
-    the residues of interest, first as written and then without a trailing insertion code; if it
-    is not there, the line is not a residue of interest and None is returned.
+    the residues of interest, exactly as written; if it is not there, the line is not a residue
+    of interest and None is returned. The match is exact rather than stripping a trailing
+    insertion code, so an unrequested, inserted residue (217A) is never matched against a
+    requested base residue (217) and reported under the wrong one's name.
 
     Arguments:
 
@@ -284,7 +288,7 @@ def parse_rsa_line(line, words=None):
 
     if words and len(col) == 13:
         word = col[2]
-        key = (col[1], word) if (col[1], word) in words else (col[1], word.rstrip(string.ascii_letters))
+        key = (col[1], word)
         if key not in words:
             # not a residue of interest; the word is not a residue number, so it is not read as one
             return None
@@ -301,10 +305,13 @@ def parse_rsa_line(line, words=None):
     else:
         return None
 
-    number = re.match(r"-?\d+", num)
+    number = re.match(r"(-?\d+)([A-Za-z]?)$", num)
 
     try:
-        return int(number.group()), chain, name, float(rel)
+        res_no = number.group(1)
+        if number.group(2):
+            res_no += "^" + number.group(2)
+        return res_no, chain, name, float(rel)
     except (AttributeError, ValueError):
         return None
 
@@ -331,7 +338,8 @@ def write_pdb_without_water(prot, filename):
                 continue
             outf.write(line)
 
-def check_solvent_accessibility_freesasa(prot,aa1_CA,freesasa_source = "freesasa", xl_list = False, hetatm = False):
+def check_solvent_accessibility_freesasa(prot,aa1_CA,freesasa_source = "freesasa", xl_list = False, hetatm = False,
+                                         renamed = None):
 
     """
 
@@ -351,8 +359,19 @@ def check_solvent_accessibility_freesasa(prot,aa1_CA,freesasa_source = "freesasa
        *hetatm*
            include hetero residues (ligands, ions) in the freesasa calculation, as -ligand does
            in the Jwalk grid. Water is left out either way.
+       *renamed*
+           {(res_no, chain): residue name in the file} for residues Jwalk renamed in memory
+           (-lys_sites). freesasa reads the file, so it reports these under their own name, and
+           they are looked up by that name.
 
     """
+
+    # freesasa names a residue as the file does; a residue renamed in memory is looked up under that
+    # name and reported under the name Jwalk uses
+    renamed = renamed or {}
+    as_in_file = {}
+    for key in aa1_CA:
+        as_in_file[(key[0], key[1], renamed.get((key[0], key[1]), key[2]))] = key
 
     # dictionary for text output
     string_dict = {"LYS":"lysines",
@@ -411,7 +430,7 @@ def check_solvent_accessibility_freesasa(prot,aa1_CA,freesasa_source = "freesasa
             # chains of the copy it reads have labels of one length, which keeps a word from naming
             # two residues. Checked before freesasa runs, so that nothing is left behind if it can't be.
             try:
-                words = rsa_words(aa1_CA, labels)
+                words = rsa_words(as_in_file, labels)
             except ValueError as error:
                 print("Cannot use -surface on %s: %s. Rename the chains of the file so that a chain "
                       "followed by a residue number cannot read as another chain with a different "
@@ -451,12 +470,12 @@ def check_solvent_accessibility_freesasa(prot,aa1_CA,freesasa_source = "freesasa
 
     SA_res_dict = {}
     
-    for s in aa1_CA:
-        if (s[0],s[1],s[2]) in SA_res:
+    for f, s in as_in_file.items():
+        if f in SA_res:
             SA_res_dict[(s[0],s[1],s[2])] = aa1_CA[(s[0],s[1],s[2])]
             sd_res = s[2]
         else:
-            print("Residue %d-%s-%s is buried" % (s[0],s[1],s[2]))
+            print("Residue %s-%s-%s is buried" % (s[0],s[1],s[2]))
             sd_res = s[2]
     
     # inform user on buried resiudes

@@ -179,7 +179,7 @@ class LigandOnPath(unittest.TestCase):
         structure = PDBTools.read_PDB_file(LIGAND_PDB, hetatm=True)
         hetero = [a for a in structure.atomList if a.record_name == "HETATM"]
         self.assertEqual([(a.res, a.res_no, a.atom_name) for a in hetero],
-                         [("PO4", 900, n) for n in ("P", "O1", "O2", "O3", "O4")])
+                         [("PO4", "900", n) for n in ("P", "O1", "O2", "O3", "O4")])
         self.assertEqual(len(structure), 1006)
 
     def test_without_ligand_matches_test_pdb(self):
@@ -197,7 +197,9 @@ class LigandOnPath(unittest.TestCase):
         self.assertGreaterEqual(len(changed), 5)
 
     def test_pair_26_125(self):
-        self.assertGreater(self.with_ligand[(26, 125)] - self.without[(26, 125)], 2.0)
+        # the order of a pair's two ends is not meaningful (a pair and its reverse are the same pair)
+        pair = ("26", "125") if ("26", "125") in self.without else ("125", "26")
+        self.assertGreater(self.with_ligand[pair] - self.without[pair], 2.0)
 
 
 class CommandLine(unittest.TestCase):
@@ -211,7 +213,10 @@ class CommandLine(unittest.TestCase):
         ligand = read_crosslink_list(ligand_dir, LIGAND_PDB)
         self.assertEqual(len(plain), 66)
         self.assertEqual(set(plain), set(ligand))
+        # the order of a pair's two ends is not meaningful (a pair and its reverse are the same pair)
         pair = ("LYS-26-A-CA", "LYS-125-A-CA")
+        if pair not in plain:
+            pair = pair[::-1]
         self.assertGreater(ligand[pair] - plain[pair], 2.0)
         self.assertFalse(any(ligand[k] < plain[k] - 1e-9 for k in plain))
 
@@ -225,15 +230,15 @@ class RSAParser(unittest.TestCase):
 
     def test_freesasa_2_0_layout(self):
         line = "RES LYS A  21    81.56  42.4  80.74  55.0   0.82   1.8  49.51  42.9  32.06  41.5"
-        self.assertEqual(SurfaceTools.parse_rsa_line(line), (21, "A", "LYS", 42.4))
+        self.assertEqual(SurfaceTools.parse_rsa_line(line), ("21", "A", "LYS", 42.4))
 
     def test_freesasa_2_1_layout(self):
         line = "RES LYS   A  21    81.56  40.7  80.74  50.9   0.82   2.0  49.51  42.7  32.06  38.0"
-        self.assertEqual(SurfaceTools.parse_rsa_line(line), (21, "A", "LYS", 40.7))
+        self.assertEqual(SurfaceTools.parse_rsa_line(line), ("21", "A", "LYS", 40.7))
 
     def test_blank_chain(self):
         line = "RES LYS      21    81.56  40.7  80.74  50.9   0.82   2.0  49.51  42.7  32.06  38.0"
-        self.assertEqual(SurfaceTools.parse_rsa_line(line), (21, " ", "LYS", 40.7))
+        self.assertEqual(SurfaceTools.parse_rsa_line(line), ("21", " ", "LYS", 40.7))
 
     def test_hetero_residue_has_no_relative_sasa(self):
         line = "RES SE4   A 147    37.34   N/A  37.34   N/A   0.00   N/A   0.00   N/A   0.00   N/A"
@@ -241,9 +246,9 @@ class RSAParser(unittest.TestCase):
 
     def test_insertion_code_and_negative_number(self):
         line = "RES LYS   A  52A   81.56  40.7  80.74  50.9   0.82   2.0  49.51  42.7  32.06  38.0"
-        self.assertEqual(SurfaceTools.parse_rsa_line(line)[0], 52)
+        self.assertEqual(SurfaceTools.parse_rsa_line(line)[0], "52^A")
         line = "RES LYS   A  -3    81.56  40.7  80.74  50.9   0.82   2.0  49.51  42.7  32.06  38.0"
-        self.assertEqual(SurfaceTools.parse_rsa_line(line)[0], -3)
+        self.assertEqual(SurfaceTools.parse_rsa_line(line)[0], "-3")
 
     def test_other_lines(self):
         self.assertIsNone(SurfaceTools.parse_rsa_line("REM RES _ NUM      All-atoms   Total-Side"))

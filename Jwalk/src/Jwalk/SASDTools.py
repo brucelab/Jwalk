@@ -82,7 +82,8 @@ def prepare_grid(dens_map, vox):
 
     costs = [cost[(dx != 0) + (dy != 0) + (dz != 0)] for (dx, dy, dz) in COMB]
 
-    return (dens_map.fullMap > 0).astype(np.uint8), np.array(costs, dtype=np.float64), vox
+    # a bool array viewed as uint8 (0 or 1), so the grid is not copied a second time
+    return (dens_map.fullMap > 0).view(np.uint8), np.array(costs, dtype=np.float64), vox
 
 def prepare_targets(voxel_lists):
 
@@ -508,6 +509,16 @@ def calculate_specific_SASD(single_crosslink, aa1_voxels, aa2_voxels, dens_map, 
                                     aa2_voxels, dens_map, aa1_CA, aa2_CA, max_dist, vox, grid)[0]
 
 
+def res_no_key(res_no):
+    """
+    (number, insertion code) from a residue number such as "52^A", so two residue numbers sort
+    numerically (as plain ints always did) instead of as the strings they are now, where "125"
+    sorts before "26". The insertion code only breaks a tie between residues sharing a number.
+    """
+    num, _, ins = str(res_no).partition("^")
+    return int(num), ins
+
+
 def calculate_SASDs(start_residue, aa1_voxels, aa2_voxels, dens_map, aa1_CA, aa2_CA,
                     max_dist, vox, grid=None, targets=None, original=False):
 
@@ -578,7 +589,7 @@ def calculate_SASDs(start_residue, aa1_voxels, aa2_voxels, dens_map, aa1_CA, aa2
         elif end_residue[1] < start_residue[1]:
             sasds[end_residue, start_residue, shortest_distance] = path
         # if both on the same chain, then ordered to go numerically
-        elif start_residue[0] < end_residue[0]:
+        elif res_no_key(start_residue[0]) < res_no_key(end_residue[0]):
             sasds[start_residue, end_residue, shortest_distance] = path
         else:
             sasds[end_residue, start_residue, shortest_distance] = path
@@ -738,11 +749,15 @@ def get_euclidean_distances(sasds, pdb, aa1, aa2, structure=None):
                         chain = " "
                     else:
                         chain = line[21:22].strip()
-                    residues[line[22:26].strip(),chain] = [float(line[30:38].strip()),
+                    res_no = line[22:26].strip()
+                    ins_code = line[26:27].strip()
+                    if ins_code:
+                        res_no += "^" + ins_code
+                    residues[res_no,chain] = [float(line[30:38].strip()),
                     float(line[38:46].strip()),
                     float(line[46:54].strip())]
         for k,v in residues.items():
-            coords[int(k[0]),k[1]] = v
+            coords[k[0],k[1]] = v
 
     sasds_and_eucs = {}
     

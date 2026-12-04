@@ -148,7 +148,7 @@ class OriginalPaths(unittest.TestCase):
                                        original=True)
         sasds = GridTools.remove_duplicates(sasds)
         by_pair = {(k[0][0], k[1][0]): k[2] for k in sasds}
-        self.assertAlmostEqual(by_pair[(125, 135)], 16.226, places=3)
+        self.assertAlmostEqual(by_pair[("125", "135")], 16.226, places=3)
         # two cpus give the same as one
         sasds2 = SASDTools.parallel_BFS(aa1_voxels, aa2_voxels, dens_map, aa1_CA, aa2_CA, [], 60, 1, 2, [],
                                         original=True)

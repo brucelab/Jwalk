@@ -18,4 +18,9 @@ if [ ! -x "$D/venv/bin/python" ]; then
     exit 1
 fi
 
+# If the machine runs out of memory, the kernel kills the process with the highest score. Raise
+# Jwalk's (and its workers', which inherit it) to the maximum, so a structure too large for the
+# memory stops Jwalk rather than a database or another service. Any process may raise its own.
+echo 1000 > /proc/self/oom_score_adj 2>/dev/null
+
 PYTHONPATH="$D" exec "$D/venv/bin/python" "$D/Jwalk/jwalk" "$@"
